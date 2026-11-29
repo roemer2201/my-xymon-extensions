@@ -115,21 +115,21 @@ same nfsserver.cfg and needs no other rights than nfsserver.sh.
   The first nfsserver run after such a start has nothing to compare with
   and reports unknown; the next one, five minutes later, has the rate.
 * The totals go to SAMPLER_DIR every SAMPLER_SAVE seconds (default 10)
-  and are removed when the sampler stops. Only these writes touch a file
-  system; the samples themselves stay in memory. With the default
-  SAMPLER_DIR=auto the totals live in /dev/shm/nfsserver-HOST when
-  /proc/mounts lists /dev/shm as tmpfs or ramfs and the Xymon user is a
-  system user (UID up to 999), so no disk is written at all; otherwise in
-  $XYMONTMP/nfsserver-HOST, usually on disk. A user with a higher UID
-  stays out of /dev/shm because systemd-logind (RemoveIPC=yes, the
-  default) deletes a user's /dev/shm entries at its last logout and
-  spares only system users (logind.conf(5)). An absolute SAMPLER_DIR is
-  used as given, with nfsserver-HOST below it. nfsserver.sh resolves the
-  same directory and reads the totals only if it belongs to the Xymon
-  user with mode 700 ("Cannot read or parse SAMPLER_DIR" otherwise); the
-  sampler logs where it keeps them. A sampler started by 0.38 keeps
-  writing to XYMONTMP until it is restarted: restart the Xymon client
-  after upgrading. A state
+  and are removed when the sampler stops. The samples themselves stay
+  in shell variables. With SAMPLER_DIR=auto, the totals are published
+  in /dev/shm/nfsserver-HOST when /dev/shm is a usable tmpfs or ramfs
+  at that path and the Xymon UID is at most 999. A shared
+  writable mount must have the sticky bit. Otherwise the fallback is
+  $XYMONTMP/nfsserver-HOST. This avoids periodic totals writes to a
+  disk-backed filesystem; Linux may still swap out tmpfs pages.
+  The UID cutoff follows the usual system UID range to avoid
+  systemd-logind's RemoveIPC cleanup at logout (see logind.conf(5)).
+  To use an explicit SAMPLER_DIR, provide an absolute path to an
+  existing, trusted directory writable by Xymon; the sampler creates
+  nfsserver-HOST below it. The reader requires that child directory to
+  belong to the Xymon user and have mode 700. The sampler logs the path
+  it selected. Restart the Xymon client after changing SAMPLER_DIR or
+  upgrading from 0.38, so both processes use the same location. A state
   older than twice SAMPLER_SAVE (at least 30 s) turns the column yellow
   ("NFS byte sampler stopped updating"). When a previously seen state
   disappears, the next check publishes one unknown sample to mark the

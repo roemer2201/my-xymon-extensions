@@ -172,45 +172,49 @@ mkdir -m 700 "$state" || exit 1
 ) || fail 'exit status with the lock taken'
 logs 'another sampler is running'
 
-# Totals on tmpfs: /dev/shm (here a stand-in) when /proc/mounts lists it
-# as tmpfs or ramfs, so that sampling never writes to a disk.
-shm="$tmp/shm"
-mkdir -p "$shm" "$tmp/uidbin" "$tmp/custom" || exit 1
-cat > "$tmp/uidbin/id" <<'EOF'
-#!/bin/sh
-echo "$FAKE_UID"
-EOF
-chmod +x "$tmp/uidbin/id" || exit 1
-printf 'tmpfs %s tmpfs rw,nosuid,nodev 0 0\n' "$shm" > "$tmp/proc/mounts"
+# Exercise auto selection with controlled UID and statfs values regardless
+# of who runs the tests. Directory mode and owner checks are still real.
+shm="$tmp/shm with spaces"
+mkdir -m 1777 "$shm" && mkdir "$tmp/custom" || exit 1
+REAL_UID=$(id -u) && REAL_STAT=$(command -v stat) || exit 1
+export REAL_UID REAL_STAT
+run_shm() { # run_shm PASSES UID FS_MAGIC
+    run "$1" NFSSERVER_SHM="$shm" PATH="$here/tests/nfsserver/bin:$PATH" \
+        FAKE_UID="$2" FAKE_SHM_MAGIC="$3"
+}
 scenario '100000 0 0 1' '100100 5 5 2'
-run 2 NFSSERVER_SHM="$shm" || fail 'exit status on tmpfs'
-[ -e "$shm/nfsserver-nfstest/sampler" ] || fail 'no totals on tmpfs'
+run_shm 2 999 1021994 || fail 'exit status on tmpfs'
+shm_state="$shm/nfsserver-nfstest"
+[ -f "$shm_state/sampler" ] || fail 'no totals on tmpfs'
 [ ! -e "$state/sampler" ] || fail 'totals on disk although tmpfs is there'
-logs "totals in $shm/nfsserver-nfstest\$"
-printf 'none %s ramfs rw 0 0\n' "$shm" > "$tmp/proc/mounts"
+logs "totals in $shm_state\$"
 scenario '100000 0 0 1'
-run 1 NFSSERVER_SHM="$shm" || fail 'exit status on ramfs'
-logs "totals in $shm/nfsserver-nfstest\$"
-# A disk file system, or no mount entry at all: XYMONTMP as before.
-printf '/dev/sda1 %s xfs rw 0 0\n' "$shm" > "$tmp/proc/mounts"
+run_shm 1 999 858458f6 || fail 'exit status on ramfs'
+logs "totals in $shm_state\$"
+rm -rf "$shm_state"
+for magic in 58465342 ''; do
+    scenario '100000 0 0 1'
+    run_shm 1 999 "$magic" || fail 'exit status without memory filesystem'
+    logs "totals in $state\$"
+done
 scenario '100000 0 0 1'
-run 1 NFSSERVER_SHM="$shm" || fail 'exit status without tmpfs'
+run_shm 1 1000 1021994 || fail 'exit status as UID 1000'
 logs "totals in $state\$"
-# A non-system user: logind's RemoveIPC would delete its /dev/shm entries
-# at its last logout, so it stays in XYMONTMP.
-printf 'tmpfs %s tmpfs rw 0 0\n' "$shm" > "$tmp/proc/mounts"
-rm -rf "$shm/nfsserver-nfstest"
+[ ! -e "$shm_state" ] || fail 'a non-system user used tmpfs'
+
+# Shared writable directories need the sticky bit. Do not use an unsafe
+# mount even if it is otherwise the correct filesystem and UID.
+chmod 0777 "$shm" || exit 1
 scenario '100000 0 0 1'
-run 1 NFSSERVER_SHM="$shm" PATH="$tmp/uidbin:$PATH" FAKE_UID=1000 || fail 'exit status as UID 1000'
+run_shm 1 999 1021994 || fail 'exit status on non-sticky shared tmpfs'
 logs "totals in $state\$"
-[ ! -e "$shm/nfsserver-nfstest" ] || fail 'a non-system user used tmpfs'
-# Somebody else's (or a too open) directory on tmpfs is refused.
-rm -rf "$shm/nfsserver-nfstest"
-mkdir -m 755 "$shm/nfsserver-nfstest" || exit 1
+
+# An existing, non-private child of an eligible mount is refused.
+chmod 1777 "$shm" && mkdir -m 755 "$shm_state" || exit 1
 scenario '100000 0 0 1'
-if run 1 NFSSERVER_SHM="$shm"; then fail 'used a directory others can read'; fi
-logs "cannot use the private state directory $shm/nfsserver-nfstest\$"
-rm -rf "$shm/nfsserver-nfstest" "$tmp/proc/mounts"
+if run_shm 1 999 1021994; then fail 'used a non-private directory'; fi
+logs "cannot use the private state directory $shm_state\$"
+rm -rf "$shm_state"
 # An explicit directory, and one that is not absolute.
 scenario '100000 0 0 1'
 run 1 NFSSERVER_SAMPLER_DIR="$tmp/custom/" || fail 'exit status with SAMPLER_DIR'

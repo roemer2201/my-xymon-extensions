@@ -5,7 +5,7 @@
 # On kernels with 32-bit byte counters (before 5.12) the byte rates come
 # from the totals of nfsserver-sampler.sh, if that task runs.
 # Usage: nfsserver.sh [--help]
-# Version: 1.2.0 (2026-11-28)
+# Version: 1.2.1 (2026-11-29)
 set -u
 export LC_ALL=C
 
@@ -159,23 +159,35 @@ if grep -Eq '^rdma[[:space:]]' "$work/ports"; then
     done
 fi
 
-# The totals live on tmpfs where possible, so sampling never writes to a
-# disk. nfsserver.sh and nfsserver-sampler.sh carry this function alike.
+# Both the sampler and the reader must select the same directory.
 sampler_dir() { # sampler_dir SETTING FALLBACK - prints the directory
     case "$1" in
         auto)
             shm=${NFSSERVER_SHM:-/dev/shm}
-            # systemd-logind's RemoveIPC (default yes) deletes every
-            # /dev/shm entry of a non-system user at its last logout
-            # (logind.conf(5), src/shared/clean-ipc.c): only a system
-            # user (UID up to 999) keeps its totals there.
-            if [ "$(id -u)" -le 999 ] && [ -d "$shm" ] && [ -w "$shm" ] &&
-               awk -v d="$shm" '$2 == d && ($3 == "tmpfs" || $3 == "ramfs") {f = 1} END {exit !f}' \
-                   "$proc/mounts" 2>/dev/null; then
-                printf '%s\n' "$shm/nfsserver-$machine"
-            else
-                printf '%s\n' "$2"
-            fi ;;
+            # Avoid logind's RemoveIPC cleanup on hosts with the usual
+            # system UID range. An explicit path can override this policy.
+            uid=$(id -u) || return 1
+            if [ "$uid" -le 999 ] && [ ! -L "$shm" ] &&
+               [ -d "$shm" ] && [ -w "$shm" ] && [ -x "$shm" ]; then
+                # statfs sees the file system actually at this path,
+                # even if an older tmpfs mount is covered by another mount.
+                fs=$(stat -f -c '%t' "$shm" 2>/dev/null) || fs=
+                case "$fs" in
+                    1021994|858458f6) # TMPFS_MAGIC and RAMFS_MAGIC (Linux)
+                        mode=$(stat -c '%u:%a' "$shm" 2>/dev/null) || mode=
+                        # Use a trusted parent: group/world write access is
+                        # fine only with the sticky bit, as on stock /dev/shm.
+                        case "${mode%:*}" in
+                            0|"$uid")
+                                case "${mode#*:}" in
+                                    [1357][0-7][0-7][0-7]|[0-7][0145][0145]|[0246][0-7][0145][0145])
+                                        printf '%s\n' "${shm%/}/nfsserver-$machine"
+                                        return ;;
+                                esac ;;
+                        esac ;;
+                esac
+            fi
+            printf '%s\n' "$2" ;;
         *) printf '%s\n' "${1%/}/nfsserver-$machine" ;;
     esac
 }
@@ -187,14 +199,17 @@ if [ "$bytes" = auto32 ]; then
     sdir=$(sampler_dir "$dirset" "$state") || exit 1
     # Outside this private directory (tmpfs is writable for everybody):
     # read totals only from a directory nobody else can write to.
-    if [ "$sdir" != "$state" ] && [ -e "$sdir" ] &&
+    if [ "$sdir" != "$state" ] && { [ -e "$sdir" ] || [ -L "$sdir" ]; } &&
        { [ -L "$sdir" ] || [ ! -d "$sdir" ] ||
          [ "$(stat -c '%u:%a' "$sdir")" != "$(id -u):700" ]; }; then
         # One word: the problem list keeps the first field of a line.
         printf 'SAMPLER_DIR\n' >> "$work/problems"
-    elif [ -e "$sdir/sampler" ]; then
+    elif [ -e "$sdir/sampler" ] || [ -L "$sdir/sampler" ]; then
         bytes=sampler
-        cat "$sdir/sampler" > "$work/sampler" || : > "$work/sampler"
+        # Accept only the regular state file the sampler publishes.
+        if [ ! -L "$sdir/sampler" ] && [ -f "$sdir/sampler" ]; then
+            cat "$sdir/sampler" > "$work/sampler" || : > "$work/sampler"
+        fi
         up=
         read -r up _ < "$proc/uptime" || up=
         case "$up" in

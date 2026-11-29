@@ -1,0 +1,20 @@
+#!/bin/sh
+# Simulate the filesystem at the shared directory, and map ownership of
+# this runner's test files to FAKE_UID. Read real permission bits.
+set -u
+case "${1:-}:${2:-}:${3:-}" in
+    '-f:-c:%t')
+        [ "$#" -eq 4 ] && [ "$4" = "$NFSSERVER_SHM" ] || exit 2
+        [ -n "${FAKE_SHM_MAGIC:-}" ] || exit 1
+        printf '%s\n' "$FAKE_SHM_MAGIC"
+        ;;
+    '-c:%u:%a:'*)
+        meta=$("$REAL_STAT" "$@") || exit 1
+        if [ "${meta%:*}" = "$REAL_UID" ]; then
+            printf '%s:%s\n' "$FAKE_UID" "${meta#*:}"
+        else
+            printf '%s\n' "$meta"
+        fi
+        ;;
+    *) exec "$REAL_STAT" "$@" ;;
+esac

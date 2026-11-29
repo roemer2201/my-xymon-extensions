@@ -6,11 +6,11 @@
 #    add the 32-bit increments to 64-bit totals and count every interval in
 #    which a second wrap would have been possible at SAMPLER_MAX_GBIT.
 # 3. Publish the totals for nfsserver.sh every SAMPLER_SAVE seconds, by
-#    default on /dev/shm (tmpfs), so sampling writes to no disk.
+#    default on a usable /dev/shm rather than a disk-backed filesystem.
 # A long-running xymonlaunch task: it stops when xymonlaunch is gone and
 # removes its totals when it stops.
 # Usage: nfsserver-sampler.sh [--help]
-# Version: 1.1.0 (2026-11-28)
+# Version: 1.1.1 (2026-11-29)
 set -u
 export LC_ALL=C
 
@@ -26,7 +26,8 @@ it exits when xymonlaunch is gone. SAMPLER_MAX_GBIT, SAMPLER_STEP and
 SAMPLER_SAVE and SAMPLER_DIR in etc/my-xymon-extensions/nfsserver.cfg can be
 overridden with NFSSERVER_SAMPLER_MAX_GBIT, NFSSERVER_SAMPLER_STEP,
 NFSSERVER_SAMPLER_SAVE and NFSSERVER_SAMPLER_DIR. SAMPLER_DIR=auto keeps the
-totals on /dev/shm (tmpfs) for a system user, else in XYMONTMP.
+totals on a usable /dev/shm (tmpfs or ramfs) for a UID up to 999,
+otherwise in XYMONTMP.
 NFSSERVER_SAMPLER_ANYPARENT=yes runs it from a shell for a manual test; it
 then stops with that shell. Use a separate XYMONTMP and
 NFSSERVER_SAMPLER_DIR for manual tests.
@@ -136,23 +137,35 @@ if [ "$major" -gt 5 ] 2>/dev/null ||
     exit 0
 fi
 
-# The totals live on tmpfs where possible, so sampling never writes to a
-# disk. nfsserver.sh and nfsserver-sampler.sh carry this function alike.
+# Both the sampler and the reader must select the same directory.
 sampler_dir() { # sampler_dir SETTING FALLBACK - prints the directory
     case "$1" in
         auto)
             shm=${NFSSERVER_SHM:-/dev/shm}
-            # systemd-logind's RemoveIPC (default yes) deletes every
-            # /dev/shm entry of a non-system user at its last logout
-            # (logind.conf(5), src/shared/clean-ipc.c): only a system
-            # user (UID up to 999) keeps its totals there.
-            if [ "$(id -u)" -le 999 ] && [ -d "$shm" ] && [ -w "$shm" ] &&
-               awk -v d="$shm" '$2 == d && ($3 == "tmpfs" || $3 == "ramfs") {f = 1} END {exit !f}' \
-                   "$proc/mounts" 2>/dev/null; then
-                printf '%s\n' "$shm/nfsserver-$machine"
-            else
-                printf '%s\n' "$2"
-            fi ;;
+            # Avoid logind's RemoveIPC cleanup on hosts with the usual
+            # system UID range. An explicit path can override this policy.
+            uid=$(id -u) || return 1
+            if [ "$uid" -le 999 ] && [ ! -L "$shm" ] &&
+               [ -d "$shm" ] && [ -w "$shm" ] && [ -x "$shm" ]; then
+                # statfs sees the file system actually at this path,
+                # even if an older tmpfs mount is covered by another mount.
+                fs=$(stat -f -c '%t' "$shm" 2>/dev/null) || fs=
+                case "$fs" in
+                    1021994|858458f6) # TMPFS_MAGIC and RAMFS_MAGIC (Linux)
+                        mode=$(stat -c '%u:%a' "$shm" 2>/dev/null) || mode=
+                        # Use a trusted parent: group/world write access is
+                        # fine only with the sticky bit, as on stock /dev/shm.
+                        case "${mode%:*}" in
+                            0|"$uid")
+                                case "${mode#*:}" in
+                                    [1357][0-7][0-7][0-7]|[0-7][0145][0145]|[0246][0-7][0145][0145])
+                                        printf '%s\n' "${shm%/}/nfsserver-$machine"
+                                        return ;;
+                                esac ;;
+                        esac ;;
+                esac
+            fi
+            printf '%s\n' "$2" ;;
         *) printf '%s\n' "${1%/}/nfsserver-$machine" ;;
     esac
 }

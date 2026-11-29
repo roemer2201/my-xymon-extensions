@@ -1,0 +1,5 @@
+#!/bin/sh
+# Simulate a system or login UID without requiring root in CI.
+set -u
+[ "$#" -eq 1 ] && [ "$1" = -u ] || exit 2
+printf '%s\n' "$FAKE_UID"

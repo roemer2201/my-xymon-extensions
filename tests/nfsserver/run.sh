@@ -166,28 +166,36 @@ b=$(sed -n '/^sampler_dir() {/,/^}/p' "$here/extensions/nfsserver/nfsserver-samp
 if [ -z "$a" ] || [ "$a" != "$b" ]; then
     echo 'sampler_dir() differs between nfsserver.sh and nfsserver-sampler.sh' >&2; exit 1
 fi
-# The real sampler puts its totals on tmpfs (a stand-in for /dev/shm),
-# and nfsserver.sh finds them there.
-mkdir -p "$tmp/shm" || exit 1
-printf 'tmpfs %s tmpfs rw,nosuid,nodev 0 0\n' "$tmp/shm" > "$p/mounts"
+# The sampler and reader agree on the automatic path. The fixtures
+# control UID and filesystem type; chmod still exercises real mode bits.
 (
-    PATH=$fakepath FAKE_KERNEL=4.18.0-553.el8_10.x86_64 NFSSERVER_SHM="$tmp/shm"
+    NFSSERVER_SHM="$tmp/shm with spaces"
+    REAL_UID=$(id -u) && REAL_STAT=$(command -v stat) || exit 1
+    FAKE_UID=999 FAKE_SHM_MAGIC=1021994
+    mkdir -m 1777 "$NFSSERVER_SHM" || exit 1
+    fakepath="$here/tests/nfsserver/bin:$fakepath"
+    PATH=$fakepath FAKE_KERNEL=4.18.0-553.el8_10.x86_64
     NFSSERVER_SAMPLER_ANYPARENT=yes NFSSERVER_SAMPLER_LIMIT=1 NFSSERVER_SAMPLER_SLEEP=true
     export PATH FAKE_KERNEL NFSSERVER_SHM NFSSERVER_SAMPLER_ANYPARENT NFSSERVER_SAMPLER_LIMIT \
-        NFSSERVER_SAMPLER_SLEEP
+        NFSSERVER_SAMPLER_SLEEP REAL_UID REAL_STAT FAKE_UID FAKE_SHM_MAGIC
     # shellcheck disable=SC2086 # CI supplies "busybox sh".
-    ${TESTSH:-sh} "$here/extensions/nfsserver/nfsserver-sampler.sh" > "$tmp/sampler.log" 2>&1
-) || { cat "$tmp/sampler.log"; exit 1; }
-[ -e "$tmp/shm/nfsserver-nfstest/sampler" ] || { cat "$tmp/sampler.log"; exit 1; }
-[ ! -e "$sstate" ] || exit 1
-( NFSSERVER_SHM="$tmp/shm"; export NFSSERVER_SHM; rocky8 ) || exit 1
-has '^status nfstest.nfsserver green'; has '^Byte counters: 32 bit, sampled every 1 s'
-# Totals in a directory that others could write to are not read.
-chmod 755 "$tmp/shm/nfsserver-nfstest" || exit 1
-( NFSSERVER_SHM="$tmp/shm"; export NFSSERVER_SHM; rocky8 ) || exit 1
-has '^status nfstest.nfsserver yellow .* Cannot read or parse SAMPLER_DIR$'
-lacks '^Byte counters'
-rm -rf "$tmp/shm" "$p/mounts"
+    ${TESTSH:-sh} "$here/extensions/nfsserver/nfsserver-sampler.sh" > "$tmp/sampler.log" 2>&1 ||
+        { cat "$tmp/sampler.log"; exit 1; }
+    shm_state="$NFSSERVER_SHM/nfsserver-nfstest"
+    [ -f "$shm_state/sampler" ] || { cat "$tmp/sampler.log"; exit 1; }
+    [ ! -e "$sstate" ] || exit 1
+    rocky8
+    has '^status nfstest.nfsserver green'; has '^Byte counters: 32 bit, sampled every 1 s'
+
+    # Invalid state paths must be diagnosed rather than followed or skipped.
+    chmod 755 "$shm_state" || exit 1
+    rocky8
+    has '^status nfstest.nfsserver yellow .* Cannot read or parse SAMPLER_DIR$'
+    lacks '^Byte counters'
+    rm -rf "$shm_state" && ln -s "$tmp/missing" "$shm_state" || exit 1
+    rocky8
+    has '^status nfstest.nfsserver yellow .* Cannot read or parse SAMPLER_DIR$'
+) || exit 1
 
 # A run that hangs in the kernel must not make the next ones queue up.
 (
