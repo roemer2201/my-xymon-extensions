@@ -9,6 +9,9 @@ export MACHINE=nfstest XYMONTMP="$tmp" XYMON='' XYMSRV=''
 export NFSSERVER_PROC="$tmp/proc" NFSSERVER_ETC="$tmp/etc" NFSSERVER_ETAB="$tmp/etab"
 export NFSSERVER_REQUIRED_LISTENERS="tcp:2049" NFSSERVER_GLOBAL_BYTES=yes
 export NFSSERVER_CFG="$tmp/monitor.cfg"
+# statfs sees the real /dev/shm: run as root, SAMPLER_DIR=auto would pick
+# it. Only the tmpfs case below points NFSSERVER_SHM at a stand-in.
+export NFSSERVER_SHM="$tmp/no-shm"
 : > "$NFSSERVER_CFG"
 p=$NFSSERVER_PROC
 mkdir -p "$p/net/rpc" "$p/fs/nfsd" "$p/sys/kernel/random" "$p/sys/sunrpc/svc_rdma" "$tmp/etc/exports.d"

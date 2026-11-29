@@ -20,6 +20,9 @@ IFS=$oldifs
 export FAKE_DIR="$tmp" FAKE_REALSLEEP FAKE_KERNEL=4.18.0-553.el8_10.x86_64
 export MACHINE=nfstest XYMONTMP="$tmp" NFSSERVER_PROC="$tmp/proc"
 export NFSSERVER_CFG="$tmp/monitor.cfg" NFSSERVER_SAMPLER_ANYPARENT=yes
+# statfs sees the real /dev/shm: run as root, SAMPLER_DIR=auto would pick
+# it. Only the tmpfs cases below point NFSSERVER_SHM at a stand-in.
+export NFSSERVER_SHM="$tmp/no-shm"
 # Not through PATH: BusyBox ash runs its sleep builtin.
 export NFSSERVER_SAMPLER_SLEEP="$tmp/bin/sleep"
 # Save on every 1 s sample unless a test says otherwise.
