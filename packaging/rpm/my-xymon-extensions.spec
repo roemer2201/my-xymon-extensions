@@ -498,6 +498,14 @@ done
 exit 0
 
 %changelog
+* Sat Nov 28 2026 roemer2201 <r.oliver@web.de> - 0.39.0-1
+- nfsserver-sampler: with SAMPLER_DIR=auto, publish totals on a usable
+  tmpfs or ramfs at /dev/shm for UIDs up to 999 instead of a disk-backed
+  filesystem. Use XYMONTMP otherwise. The UID cutoff avoids logind IPC
+  cleanup for ordinary login users on typical installations. nfsserver
+  reads totals from a private directory with mode 700. Restart the
+  Xymon client after upgrading from 0.38 or changing SAMPLER_DIR.
+
 * Sat Nov 28 2026 roemer2201 <r.oliver@web.de> - 0.38.0-1
 - nfsserver: nfsserver-sampler, an optional long-running task for kernels
   before 5.12 (EL8) that samples nfsd's 32-bit byte counters every second

@@ -20,6 +20,9 @@ IFS=$oldifs
 export FAKE_DIR="$tmp" FAKE_REALSLEEP FAKE_KERNEL=4.18.0-553.el8_10.x86_64
 export MACHINE=nfstest XYMONTMP="$tmp" NFSSERVER_PROC="$tmp/proc"
 export NFSSERVER_CFG="$tmp/monitor.cfg" NFSSERVER_SAMPLER_ANYPARENT=yes
+# statfs sees the real /dev/shm: run as root, SAMPLER_DIR=auto would pick
+# it. Only the tmpfs cases below point NFSSERVER_SHM at a stand-in.
+export NFSSERVER_SHM="$tmp/no-shm"
 # Not through PATH: BusyBox ash runs its sleep builtin.
 export NFSSERVER_SAMPLER_SLEEP="$tmp/bin/sleep"
 # Save on every 1 s sample unless a test says otherwise.
@@ -171,6 +174,57 @@ mkdir -m 700 "$state" || exit 1
     run 1
 ) || fail 'exit status with the lock taken'
 logs 'another sampler is running'
+
+# Exercise auto selection with controlled UID and statfs values regardless
+# of who runs the tests. Directory mode and owner checks are still real.
+shm="$tmp/shm with spaces"
+mkdir -m 1777 "$shm" && mkdir "$tmp/custom" || exit 1
+REAL_UID=$(id -u) && REAL_STAT=$(command -v stat) || exit 1
+export REAL_UID REAL_STAT
+run_shm() { # run_shm PASSES UID FS_MAGIC
+    run "$1" NFSSERVER_SHM="$shm" PATH="$here/tests/nfsserver/bin:$PATH" \
+        FAKE_UID="$2" FAKE_SHM_MAGIC="$3"
+}
+scenario '100000 0 0 1' '100100 5 5 2'
+run_shm 2 999 1021994 || fail 'exit status on tmpfs'
+shm_state="$shm/nfsserver-nfstest"
+[ -f "$shm_state/sampler" ] || fail 'no totals on tmpfs'
+[ ! -e "$state/sampler" ] || fail 'totals on disk although tmpfs is there'
+logs "totals in $shm_state\$"
+scenario '100000 0 0 1'
+run_shm 1 999 858458f6 || fail 'exit status on ramfs'
+logs "totals in $shm_state\$"
+rm -rf "$shm_state"
+for magic in 58465342 ''; do
+    scenario '100000 0 0 1'
+    run_shm 1 999 "$magic" || fail 'exit status without memory filesystem'
+    logs "totals in $state\$"
+done
+scenario '100000 0 0 1'
+run_shm 1 1000 1021994 || fail 'exit status as UID 1000'
+logs "totals in $state\$"
+[ ! -e "$shm_state" ] || fail 'a non-system user used tmpfs'
+
+# Shared writable directories need the sticky bit. Do not use an unsafe
+# mount even if it is otherwise the correct filesystem and UID.
+chmod 0777 "$shm" || exit 1
+scenario '100000 0 0 1'
+run_shm 1 999 1021994 || fail 'exit status on non-sticky shared tmpfs'
+logs "totals in $state\$"
+
+# An existing, non-private child of an eligible mount is refused.
+chmod 1777 "$shm" && mkdir -m 755 "$shm_state" || exit 1
+scenario '100000 0 0 1'
+if run_shm 1 999 1021994; then fail 'used a non-private directory'; fi
+logs "cannot use the private state directory $shm_state\$"
+rm -rf "$shm_state"
+# An explicit directory, and one that is not absolute.
+scenario '100000 0 0 1'
+run 1 NFSSERVER_SAMPLER_DIR="$tmp/custom/" || fail 'exit status with SAMPLER_DIR'
+[ -e "$tmp/custom/nfsserver-nfstest/sampler" ] || fail 'SAMPLER_DIR not used'
+scenario '100000 0 0 1'
+if run 1 NFSSERVER_SAMPLER_DIR=relative; then fail 'relative SAMPLER_DIR accepted'; fi
+logs 'SAMPLER_DIR must be auto or an absolute path'
 
 # TERM: the totals are only valid while the sampler runs.
 scenario '100000 0 0 1'

@@ -114,8 +114,22 @@ same nfsserver.cfg and needs no other rights than nfsserver.sh.
   nfsd's statistics are unavailable, and before they reach 2^52 bytes.
   The first nfsserver run after such a start has nothing to compare with
   and reports unknown; the next one, five minutes later, has the rate.
-* The totals go to $XYMONTMP/nfsserver-HOST/sampler every SAMPLER_SAVE
-  seconds (default 10) and are removed when the sampler stops. A state
+* The totals go to SAMPLER_DIR every SAMPLER_SAVE seconds (default 10)
+  and are removed when the sampler stops. The samples themselves stay
+  in shell variables. With SAMPLER_DIR=auto, the totals are published
+  in /dev/shm/nfsserver-HOST when /dev/shm is a usable tmpfs or ramfs
+  at that path and the Xymon UID is at most 999. A shared
+  writable mount must have the sticky bit. Otherwise the fallback is
+  $XYMONTMP/nfsserver-HOST. This avoids periodic totals writes to a
+  disk-backed filesystem; Linux may still swap out tmpfs pages.
+  The UID cutoff follows the usual system UID range to avoid
+  systemd-logind's RemoveIPC cleanup at logout (see logind.conf(5)).
+  To use an explicit SAMPLER_DIR, provide an absolute path to an
+  existing, trusted directory writable by Xymon; the sampler creates
+  nfsserver-HOST below it. The reader requires that child directory to
+  belong to the Xymon user and have mode 700. The sampler logs the path
+  it selected. Restart the Xymon client after changing SAMPLER_DIR or
+  upgrading from 0.38, so both processes use the same location. A state
   older than twice SAMPLER_SAVE (at least 30 s) turns the column yellow
   ("NFS byte sampler stopped updating"). When a previously seen state
   disappears, the next check publishes one unknown sample to mark the
@@ -133,8 +147,9 @@ same nfsserver.cfg and needs no other rights than nfsserver.sh.
   uptime, the nfsd counters, its own stat for the parent check); a few
   bytes written every SAMPLER_SAVE seconds.
 
-For a manual test, run it as the Xymon user with a separate XYMONTMP and
-NFSSERVER_SAMPLER_ANYPARENT=yes; it then stops with that shell.
+For a manual test, run it as the Xymon user with a separate XYMONTMP, a
+NFSSERVER_SAMPLER_DIR of its own and NFSSERVER_SAMPLER_ANYPARENT=yes; it
+then stops with that shell.
 
 Use nfsserver.sh --help for environment overrides. With XYMON or XYMSRV
 unset, the collector prints its messages; use a separate XYMONTMP when
