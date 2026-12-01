@@ -41,8 +41,12 @@ whitespace in these settings. The task ships with no site-specific paths.
   when available. Transport events/s and send queue starvation when an RDMA
   listener and readable transport statistics are present.
 * Per-export MiB/s when export_stats actually supplies samples. Rates sum
-  the individual client-domain deltas. A change of membership/start time,
-  counter reset, reboot, first observation or gap over ten minutes produces
+  the individual client-domain deltas for paths registered in etab. An
+  implicit NFSv4 pseudo-root is skipped. An explicitly exported / is
+  included. If etab cannot be read or parsed, the status reports the
+  problem and the collector uses the paths reported by export_stats. A
+  change of membership/start time, counter reset, reboot, first
+  observation or gap over ten minutes produces
   unknown. An empty statistics table is valid. An absent optional interface
   creates no RRD. Names in per-export graphs encode '/' as '+'.
 
@@ -67,9 +71,12 @@ the raw 32-bit counters every five minutes and gives no reliable
 throughput. The operation and RPC counters are 32 bit too, but wrap only
 after 2^32 operations.
 
-The 8.10 kernel has neither /proc/fs/nfsd/filecache nor export_stats
-(fs/nfsd/nfsctl.c), so the nfsfiles and nfsexport graphs do not appear;
-the other graphs do.
+The status page shows operation, metadata, RPC and error rates. The host's
+Trends page also shows optional graphs for which RRDs exist. A Rocky 8.10
+kernel lacks /proc/fs/nfsd/filecache and export_stats (fs/nfsd/nfsctl.c),
+so it produces neither file-cache nor per-export RRDs. RDMA requires a
+listener and transport statistics. In auto mode, global throughput on
+Rocky 8 requires the sampler.
 
 Without the sampler, or to cross-check it, these counters are 64 bit on
 Rocky 8; choose one based on scope:

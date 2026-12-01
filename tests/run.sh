@@ -5917,6 +5917,12 @@ expect "${output}" '^status testhost\.libvirt red .*timed out after 1s' 'libvirt
 expect "$(cat "${PKGSTAGE}/etc/clientlaunch.d/libvirt.cfg")" '^[[:space:]]+DISABLED$' 'libvirt: client launch task ships disabled'
 # Both nfsserver tasks ship disabled; the sampler runs on its own, not
 # through the measurement wrapper, and must not be cut short by MAXTIME.
+for hook in packaging/deb/postinst packaging/rpm/my-xymon-extensions.spec packaging/freebsd/post-install; do
+    notice=$(cat "$REPO/$hook")
+    expect "$notice" '\[nfsserver\]' "$hook mentions the NFS server task"
+    expect "$notice" '\[nfsserver-sampler\]' "$hook mentions the optional byte sampler"
+    expect "$notice" 'kernels before 5\.12' "$hook documents the sampler kernel range"
+done
 nfssnippet="${PKGSTAGE}/etc/clientlaunch.d/nfsserver.cfg"
 nfssampler=$(awk '/^\[/ {on = ($0 == "[nfsserver-sampler]")} on' "${nfssnippet}")
 expect "$(grep -c '^[[:space:]]*DISABLED$' "${nfssnippet}")" '^2$' 'nfsserver: both launch tasks ship disabled'

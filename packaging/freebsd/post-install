@@ -22,4 +22,9 @@ for cfg in smart temp la memory disk opkg wifi \
         echo " edited; only the latter is read. Merge, then delete $old."
     fi
 done
+cat <<'EOF'
+The [nfsserver] and [nfsserver-sampler] tasks ship disabled. Leave both
+disabled on FreeBSD. The check reports clear here. The byte sampler is
+only for Linux kernels before 5.12.
+EOF
 exit 0

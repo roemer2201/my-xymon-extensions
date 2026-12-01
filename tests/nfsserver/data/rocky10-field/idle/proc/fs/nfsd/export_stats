@@ -1,0 +1,13 @@
+# Version 1.1
+# Path Client Start-time
+#	Stats
+/	*	1184337
+	fh_stale: 0
+	io_read: 0
+	io_write: 0
+
+/install	*	1184337
+	fh_stale: 0
+	io_read: 5045747712
+	io_write: 5314183168
+
