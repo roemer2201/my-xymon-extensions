@@ -328,6 +328,11 @@ The "systemd" extension is active out of the box and adds a "systemd"
  (a restart keeps the column yellow for 30 minutes). List the units
  that must run in SYSD_REQUIRED, or set SYSD_ENABLE="no" to switch it
  off, in %{xymonhome}/etc/my-xymon-extensions/systemd.cfg.
+On a Linux kernel NFS server, remove DISABLED from [nfsserver] in
+ %{xymonhome}/etc/clientlaunch.d/nfsserver.cfg. Both tasks ship disabled.
+ Enable [nfsserver-sampler] in the same file only on kernels before 5.12
+ to collect global byte rates. Linux 5.12 and later supplies them directly.
+
 The "bcache" extension ships disabled: on a host with bcache devices,
  uncomment the task in %{xymonhome}/etc/clientlaunch.d/bcache.cfg. It needs
  no configuration; if $XYMONTMP is a tmpfs, set BCACHE_STATEDIR in
@@ -498,6 +503,12 @@ done
 exit 0
 
 %changelog
+* Tue Dec 01 2026 roemer2201 <r.oliver@web.de> - 0.39.1-1
+- nfsserver: show the four core graphs on the status page and discover
+  optional graphs on the Trends page. Skip unregistered export paths
+  when etab is available, including the implicit NFSv4 root.
+- Explain the disabled NFS server and byte sampler tasks at install time.
+
 * Sat Nov 28 2026 roemer2201 <r.oliver@web.de> - 0.39.0-1
 - nfsserver-sampler: with SAMPLER_DIR=auto, publish totals on a usable
   tmpfs or ramfs at /dev/shm for UIDs up to 999 instead of a disk-backed
