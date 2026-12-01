@@ -101,7 +101,8 @@ source == "configured" {
 }
 source == "etab" && NF && $1 !~ /^#/ {
     if ($1 !~ /^\// || NF < 2 || $2 !~ /\(.*\)$/) { bad["etab"] = 1; next }
-    live[$1] = 1
+    # Use the same key as current and previous per-export series.
+    live[id($1)] = 1
     # Listed after the problems (END), so an alert mail starts with them.
     info = info "Export " html($1) "  " html($2) "\n"
     next
@@ -130,7 +131,9 @@ source == "rdma" { have_rdma = 1; transport[$1] = counter("rdma." $1,$2); next }
 source == "perexport" && $1 ~ /^\// {
     path = id($1); member = id($2); epoch = $3
     # Too-long names cannot be RRD filenames; the status still lists the path.
-    if (length(path) > 210 || !number(epoch) || member == "") { path=""; next }
+    if ((!("etab" in bad) && !(path in live)) || length(path) > 210 || !number(epoch) || member == "") {
+        path=""; next
+    }
     series[path] = 1; members[path,member] = 1
     next
 }
@@ -205,7 +208,7 @@ END {
     else if (threads+0 == 0) note("red","No NFS server threads")
     else info = "NFS threads: " threads "\n" info
     if (!sawrpc && !bad["rpc"]) note("yellow","RPC counters unavailable")
-    if (!bad["etab"]) for (p in required) if (!(p in live)) note("red","Missing export " p)
+    if (!("etab" in bad)) for (p in required) if (!(id(p) in live)) note("red","Missing export " p)
     if (!bad["ports"]) {
         count=0; for (p in active) count++
         if (!count) note("red","No NFS listeners")
@@ -257,7 +260,7 @@ END {
     }
     for (m in oldmember) {
         split(m,a,SUBSEP); p=a[1]
-        if (!(p in series)) {
+        if (!(p in series) && ("etab" in bad || p in live)) {
             section("nfsexport," p); gauge("read","U"); gauge("write","U"); series[p]=1
         }
     }

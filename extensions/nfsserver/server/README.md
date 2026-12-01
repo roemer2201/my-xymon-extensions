@@ -12,6 +12,11 @@ directory. Optional graphs are registered for the host's Trends page, which
 discovers existing RRDs. A host needs a first RRD update before its status
 graphs can render. Configure alerts on the nfsserver column.
 
+On upgrade, an existing `nfsexport,+.rrd` can still appear in Trends. After
+confirming that / is absent from etab and that new polls have stopped
+updating the file, you can archive it outside the host's RRD directory.
+Keep it if / is an explicitly exported path.
+
 `make graphcheck` (Python 3 + rrdtool) runs the collector twice against a
 fixture /proc tree that offers every optional interface, creates the RRDs
 from its trends message and renders every graph. It fails when a graph

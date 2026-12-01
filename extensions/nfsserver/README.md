@@ -41,7 +41,10 @@ whitespace in these settings. The task ships with no site-specific paths.
   when available. Transport events/s and send queue starvation when an RDMA
   listener and readable transport statistics are present.
 * Per-export MiB/s when export_stats actually supplies samples. Rates sum
-  the individual client-domain deltas. A change of membership/start time,
+  the individual client-domain deltas for paths registered in etab. An
+  implicit NFSv4 pseudo-root is skipped. An explicitly exported / is
+  included. If etab cannot be read or parsed, the status reports the
+  problem and the collector uses the paths reported by export_stats. A change of membership/start time,
   counter reset, reboot, first observation or gap over ten minutes produces
   unknown. An empty statistics table is valid. An absent optional interface
   creates no RRD. Names in per-export graphs encode '/' as '+'.

@@ -128,7 +128,9 @@ DATE
     }
     MACHINE=field
     capture idle
+    lacks "^\[nfsexport,\+\.rrd\]$"
     capture load
+    lacks "^\[nfsexport,\+\.rrd\]$"
     for item in 'nfsserver read 21.3333333' 'nfsserver write 21.3333333' 'nfsserver commit 0.333333333' \
         'nfsmeta getattr 11.6666667' 'nfsmeta lookup 1.33333333' 'nfsmeta readdir 0' \
         'nfsmeta open 0.666666667' 'nfsmeta close 0' 'nfsrpc calls 60.3333333' \
@@ -145,6 +147,19 @@ DATE
     for listener in tcp:2049 rdma:20049; do
         [ "$(grep -Fxc "Listener $listener" "$tmp/output")" = 1 ] || exit 1
     done
+    # On a failed etab read, collect every kernel series. The resulting
+    # baseline also covers upgrades from versions that recorded the pseudo-root.
+    NFSSERVER_ETAB="$tmp/missing-etab" run
+    has '^status field.nfsserver yellow'
+    has '^\[nfsexport,\+\.rrd\]$'
+    capture load
+    lacks '^\[nfsexport,\+\.rrd\]$'
+    if grep -Fq 'exp|+|' "$tmp/nfsserver-field/previous"; then exit 1; fi
+    # Explicitly exporting / keeps its series.
+    cp "$NFSSERVER_ETAB" "$tmp/with-root" || exit 1
+    printf '/\t*(ro)\n' >> "$tmp/with-root"
+    NFSSERVER_ETAB="$tmp/with-root" run
+    has '^\[nfsexport,\+\.rrd\]$'
     MACHINE=no-rdma
     capture no-rdma
     lacks '^\[nfsrdma\.rrd\]$'
