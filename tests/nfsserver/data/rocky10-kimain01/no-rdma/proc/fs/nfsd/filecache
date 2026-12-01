@@ -1,0 +1,9 @@
+total inodes:  0
+hash buckets:  256
+lru entries:   0
+cache hits:    7854
+acquisitions:  7927
+allocations:   73
+releases:      73
+evictions:     0
+mean age (ms): 13867

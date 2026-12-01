@@ -101,6 +101,59 @@ case "$1" in -r) printf '%s\n' "$FAKE_KERNEL" ;; *) echo Linux ;; esac
 EOF
 chmod +x "$tmp/bin/uname" || exit 1
 fakepath="$tmp/bin:$PATH"
+(
+    # Replay the field captures with their recorded poll times. Start the
+    # reduced-capability hosts with fresh state, as on first installation.
+    captures=$here/tests/nfsserver/data/rocky10-kimain01
+    status_graphs=$(sed -n 's/^GRAPHS_nfsserver="\([^"]*\)"$/\1/p' \
+        "$here/extensions/nfsserver/server/xymonserver.d/nfsserver.cfg" | tr ',' ' ')
+    [ "$status_graphs" = 'nfsserver nfsmeta nfsrpc nfserrors' ] || {
+        echo "unexpected status graph list: $status_graphs" >&2; exit 1
+    }
+    mkdir "$tmp/field-bin" || exit 1
+    cat > "$tmp/field-bin/date" <<'DATE'
+#!/bin/sh
+cat "$CAPTURE/TIMESTAMP"
+DATE
+    chmod +x "$tmp/field-bin/date" || exit 1
+    capture() {
+        CAPTURE=$captures/$1
+        NFSSERVER_PROC=$CAPTURE/proc NFSSERVER_ETC=$CAPTURE/etc NFSSERVER_ETAB=$CAPTURE/var/lib/nfs/etab
+        export CAPTURE NFSSERVER_PROC NFSSERVER_ETC NFSSERVER_ETAB
+        PATH="$tmp/field-bin:$fakepath" FAKE_KERNEL=6.12.0 run
+        has 'green .* - NFS server running \(16 threads\)$'
+        for graph in $status_graphs; do
+            grep -Fxq "[$graph.rrd]" "$tmp/output" || { echo "missing $graph in $1" >&2; exit 1; }
+        done
+    }
+    MACHINE=field
+    capture idle
+    capture load
+    for item in 'nfsserver read 21.3333333' 'nfsserver write 21.3333333' 'nfsserver commit 0.333333333' \
+        'nfsmeta getattr 11.6666667' 'nfsmeta lookup 1.33333333' 'nfsmeta readdir 0' \
+        'nfsmeta open 0.666666667' 'nfsmeta close 0' 'nfsrpc calls 60.3333333' \
+        'nfsbytes read 21.3333333' 'nfsbytes write 21.3333333' \
+        'nfserrors badcalls 0' 'nfserrors stale 0' 'nfscache entries 0' 'nfscachepct percent 0' \
+        'nfscachemem mib 0' 'nfsfiles inodes 0' 'nfsfiles lru 0' 'nfsrdma recv 0' \
+        'nfsrdma read 0' 'nfsrdma write 0' 'nfsrdma sq_starve 0' \
+        'nfsexport,+install read U' 'nfsexport,+install write U'; do
+        # shellcheck disable=SC2086 # Each test case has three space-separated fields.
+        set -- $item
+        actual=$(value "$1" "$2")
+        [ "$actual" = "$3" ] || { echo "$1 $2: expected $3, got $actual" >&2; exit 1; }
+    done
+    for listener in tcp:2049 rdma:20049; do
+        [ "$(grep -Fxc "Listener $listener" "$tmp/output")" = 1 ] || exit 1
+    done
+    MACHINE=no-rdma
+    capture no-rdma
+    lacks '^\[nfsrdma\.rrd\]$'
+    MACHINE=rocky8-like NFSSERVER_GLOBAL_BYTES=no
+    capture rocky8-like
+    lacks '^\[(nfsbytes|nfsfiles|nfsexport|nfsrdma)[,.]'
+    echo 'ok: status graphs and rates from the Rocky field captures'
+) || exit 1
+
 for kernel in 5.14.0-503.el9.x86_64:yes 6.12.0-55.el10.x86_64:yes 5.11.0:no 4.18.0-553.el8_10.x86_64:no; do
     (
         PATH=$fakepath FAKE_KERNEL=${kernel%:*} NFSSERVER_GLOBAL_BYTES=auto

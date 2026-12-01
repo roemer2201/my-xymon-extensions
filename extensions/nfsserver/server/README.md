@@ -5,8 +5,12 @@ xymonserver.d/nfsserver.cfg into the corresponding drop-in directories
 loaded by the Xymon server, as described in the repository README.
 Reload the server configuration. Check the nfsserver status page and the
 host RRD directory after two five-minute polls. The collector uses native
-trends messages with explicit unknowns. Missing optional data may leave
-individual graphs unavailable. Configure alerts on the nfsserver column.
+trends messages with explicit unknowns. The status page links the four
+graphs produced by every trends message (operations, metadata, RPC calls and
+errors). Xymon 4.3.30 creates those links without checking the host's RRD
+directory. Optional graphs are registered for the host's Trends page, which
+discovers existing RRDs. A host needs a first RRD update before its status
+graphs can render. Configure alerts on the nfsserver column.
 
 `make graphcheck` (Python 3 + rrdtool) runs the collector twice against a
 fixture /proc tree that offers every optional interface, creates the RRDs
