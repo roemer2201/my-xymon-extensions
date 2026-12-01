@@ -1,0 +1,1 @@
+/software 192.0.2.0/24(ro,sync,root_squash,no_subtree_check)

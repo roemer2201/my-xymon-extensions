@@ -104,7 +104,7 @@ fakepath="$tmp/bin:$PATH"
 (
     # Replay the field captures with their recorded poll times. Start the
     # reduced-capability hosts with fresh state, as on first installation.
-    captures=$here/tests/nfsserver/data/rocky10-kimain01
+    captures=$here/tests/nfsserver/data/rocky10-field
     status_graphs=$(sed -n 's/^GRAPHS_nfsserver="\([^"]*\)"$/\1/p' \
         "$here/extensions/nfsserver/server/xymonserver.d/nfsserver.cfg" | tr ',' ' ')
     [ "$status_graphs" = 'nfsserver nfsmeta nfsrpc nfserrors' ] || {

@@ -44,8 +44,9 @@ whitespace in these settings. The task ships with no site-specific paths.
   the individual client-domain deltas for paths registered in etab. An
   implicit NFSv4 pseudo-root is skipped. An explicitly exported / is
   included. If etab cannot be read or parsed, the status reports the
-  problem and the collector uses the paths reported by export_stats. A change of membership/start time,
-  counter reset, reboot, first observation or gap over ten minutes produces
+  problem and the collector uses the paths reported by export_stats. A
+  change of membership/start time, counter reset, reboot, first
+  observation or gap over ten minutes produces
   unknown. An empty statistics table is valid. An absent optional interface
   creates no RRD. Names in per-export graphs encode '/' as '+'.
 
