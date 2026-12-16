@@ -72,6 +72,22 @@ function op(k,    p,v,total) {
     }
     return total+0
 }
+# Global bytes include NFSv2, even though the operation graphs cover
+# v3 and v4. Pair bytes and operations from the same two RPC snapshots.
+function iosize(k,b,    o) {
+    # The sampler counts bytes and operations in the same snapshots.
+    if (bytes == "sampler") return (k in sio) ? sio[k] : "U"
+    if (bytes != "yes" || b == "U" || b == "") return "U"
+    if (("v3." k in prev && !("v3" in protocols)) ||
+        ("v4." k in prev && !("v4" in protocols))) return "U"
+    o = ("v3" in protocols || "v4" in protocols) ? op(k) : 0
+    if (o == "U" || o == "" || !("v3" in protocols || "v4" in protocols || saw_v2)) return "U"
+    if (saw_v2) {
+        if (v2io[k] == "U" || v2io[k] == "") return "U"
+        o += v2io[k]
+    } else if (("v2." k) in prev) return "U"
+    return o > 0 ? b / o / 1024 : "U"
+}
 source == "previous" {
     if ($1 == "clock") { if ($3 == boot) dt = now - $2; next }
     if ($1 ~ /^exp\|/) { split($1, parts, /[|]/); oldmember[parts[2],parts[3]] = 1 }
@@ -118,6 +134,14 @@ source == "rpc" {
     if ($1 == "rpc") { calls=counter("calls",$2); errors=counter("errors",$3); sawrpc=number($2) && number($3) }
     if ($1 == "fh") stale=counter("stale",$2)
     if ($1 == "io" && bytes == "yes") { rd=counter("bytes.read",$2); wr=counter("bytes.write",$3) }
+    # NFSv2 READ/WRITE are procedure numbers 6 and 8 (nfs2.h).
+    if ($1 == "proc2") {
+        saw_v2 = 1
+        if (NF >= 20) {
+            v2io["read"] = counter("v2.read",$9)
+            v2io["write"] = counter("v2.write",$11)
+        }
+    }
     if ($1 == "proc3" && NF >= 24) collect_ops("v3",v3)
     if ($1 == "proc4ops" && NF >= 41) collect_ops("v4",v4)
     next
@@ -162,8 +186,9 @@ function span(s) {
 # Rates from the sampler's totals over the sampler's own clock. A new
 # epoch (sampler start, nfsd statistics reset) or an ambiguous interval
 # (gen) gives no common key with the previous run, so the rate is U.
-function sampled(    ok,key,sdt,age,publish,stale_after) {
+function sampled(    ok,key,sdt,age,publish,stale_after,dro,dwo) {
     rd = wr = "U"
+    sio["read"] = sio["write"] = "U"
     ok = sampler["version"] == "1" && sampler["boot"] == boot
     ok = ok && number(sampler["epoch"]) && number(sampler["gen"]) && number(sampler["time"])
     ok = ok && number(sampler["read"]) && number(sampler["write"])
@@ -186,12 +211,24 @@ function sampled(    ok,key,sdt,age,publish,stale_after) {
     print key "time", sampler["time"] > state
     print key "read", sampler["read"] > state
     print key "write", sampler["write"] > state
+    # READ/WRITE counts of the same sampler snapshots (since 0.39.2).
+    if (number(sampler["rops"]) && number(sampler["wops"])) {
+        print key "rops", sampler["rops"] > state
+        print key "wops", sampler["wops"] > state
+    }
     if ((key "time") in prev) {
         sdt = (sampler["time"] - prev[key "time"]) / 100
         if (sdt > 0 && sdt <= 600 && sampler["read"]+0 >= prev[key "read"]+0 &&
             sampler["write"]+0 >= prev[key "write"]+0) {
             rd = (sampler["read"] - prev[key "read"]) / sdt
             wr = (sampler["write"] - prev[key "write"]) / sdt
+            # Mean I/O size from bytes and operations of the same samples.
+            if ((key "rops") in prev && number(sampler["rops"])) {
+                dro = sampler["rops"] - prev[key "rops"]
+                dwo = sampler["wops"] - prev[key "wops"]
+                if (dro > 0) sio["read"] = (sampler["read"] - prev[key "read"]) / dro / 1024
+                if (dwo > 0) sio["write"] = (sampler["write"] - prev[key "write"]) / dwo / 1024
+            }
         }
     }
     info = "Byte counters: 32 bit, sampled every " sampler["step"] " s for " \
@@ -234,6 +271,8 @@ END {
         section("nfsbytes")
         gauge("read",rd == "U" || rd == "" ? "U" : rd/1048576)
         gauge("write",wr == "U" || wr == "" ? "U" : wr/1048576)
+        section("nfsiosize")
+        gauge("read",iosize("read",rd)); gauge("write",iosize("write",wr))
     }
     if (("cache","num entries") in cache) {
         entries=cache["cache","num entries"]; maxent=cache["cache","max entries"]

@@ -741,22 +741,15 @@ else
     echo "ok:   smart sudoers.example ships every rule commented out"
 fi
 sed 's/^#xymon /xymon /' "$SMSUDO" > "$TMP/smart-sudoers-active"
-# Variant B is portable. Variant A needs classic sudo >= 1.9.10;
-# sudo-rs also rejects the wildcard arguments in C. On Ubuntu both
-# parsers can be installed, with visudo.ws providing classic sudo.
-sed -n '/^# --- Variant B:/,/^# --- Variant C:/s/^#xymon /xymon /p' "$SMSUDO" > "$TMP/smart-sudoers-B"
+# Each variant against every visudo found here: classic sudo 1.9.10+
+# accepts A, B and C, older classic sudo (EL 8/9) must reject A, sudo-rs
+# (Ubuntu 26.04) accepts B. CI runs the same check on Rocky 8, 9 and 10.
 for parser in visudo visudo.ws; do
     command -v "$parser" >/dev/null 2>&1 || continue
-    fixture="$TMP/smart-sudoers-B"
-    if "$parser" -V | awk '$1 ~ /^visudo([.]ws)?$/ && $2 == "version" { split($3,v,"[.]")
-        classic = (v[1] == 1 && (v[2]+0 > 9 || (v[2]+0 == 9 && v[3]+0 >= 10))) }
-        END { exit !classic }'; then
-        fixture="$TMP/smart-sudoers-active"
-    fi
-    if [ -s "$fixture" ] && "$parser" -c -f "$SMSUDO" && "$parser" -c -f "$fixture"; then
-        echo "ok:   $parser accepts the shipped example and ${fixture##*/}"
+    if sh "$TESTDIR/smart/sudoers-check.sh" "$parser"; then
+        echo "ok:   $parser: smart sudoers.example variants as expected"
     else
-        echo "FAIL: $parser rejects smart sudoers.example or ${fixture##*/}"
+        echo "FAIL: $parser: smart sudoers.example variants"
         FAIL=1
     fi
 done

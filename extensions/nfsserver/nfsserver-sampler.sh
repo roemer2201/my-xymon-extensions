@@ -2,7 +2,7 @@
 # Count the wraps of Linux nfsd's 32-bit byte counters (kernels before 5.12).
 # 1. Check platform, kernel, parent process and the private state directory.
 # 2. Every SAMPLER_STEP seconds read /proc/net/rpc/nfsd between two
-#    uptime reads,
+#    uptime reads (bytes and READ/WRITE operation counts),
 #    add the 32-bit increments to 64-bit totals and count every interval in
 #    which a second wrap would have been possible at SAMPLER_MAX_GBIT.
 # 3. Publish the totals for nfsserver.sh every SAMPLER_SAVE seconds, by
@@ -10,7 +10,7 @@
 # A long-running xymonlaunch task: it stops when xymonlaunch is gone and
 # removes its totals when it stops.
 # Usage: nfsserver-sampler.sh [--help]
-# Version: 1.1.1 (2026-11-29)
+# Version: 1.2.0 (2026-12-16)
 set -u
 export LC_ALL=C
 
@@ -19,8 +19,9 @@ case "$#:${1:-}" in
     1:-h|1:--help)
         cat <<'HELP'
 Usage: nfsserver-sampler.sh [--help]
-Sample the 32-bit byte counters of Linux nfsd (kernels before 5.12) every
-second, count their wraps and publish 64-bit totals for nfsserver.sh.
+Sample the 32-bit byte and READ/WRITE counters of Linux nfsd (kernels
+before 5.12) every second, count their wraps and publish 64-bit totals
+for nfsserver.sh.
 Started by xymonlaunch (clientlaunch.d/nfsserver.cfg, [nfsserver-sampler]);
 it exits when xymonlaunch is gone. SAMPLER_MAX_GBIT, SAMPLER_STEP and
 SAMPLER_SAVE and SAMPLER_DIR in etc/my-xymon-extensions/nfsserver.cfg can be
@@ -224,33 +225,45 @@ read_uptime() { # sets stamp (1/100 s)
     case "${up%.*}" in *[!0-9]*) return 1 ;; esac
     stamp=$(( ${up%.*} * 100 + 1${up#*.} - 100 ))
 }
-sample() { # sets first/now and cr, cw, cc; false when a value is missing
+sample() { # sets first/now, cr, cw, cc, the READ/WRITE counts and ops
     # The kernel formats the counters during the read. If the sampler
     # is delayed anywhere around it, use both timestamps to bound the
     # interval instead of assuming the counters were read at its start.
     read_uptime || return 1
     first=$stamp
-    cr='' cw='' cc=''
+    cr='' cw='' cc='' ops=''
+    o2r=0 o2w=0 o3r=0 o3w=0 o4r=0 o4w=0
     [ -r "$proc/net/rpc/nfsd" ] || return 1
-    while read -r key a b _; do
+    # READ and WRITE of the same snapshot as the bytes, for the mean I/O
+    # size: NFSv2 procedures 6 and 8, NFSv3 6 and 7, NFSv4 operations 25
+    # and 38. Field 1 after the line's name is the count, so number k is
+    # field k+2. ops records which of the lines were there.
+    set -f
+    while read -r key rest; do
+        # shellcheck disable=SC2086 # the counters are split on purpose
+        set -- $rest
         case "$key" in
-            io) cr=$a; cw=$b ;;
-            rpc) cc=$a ;;
+            io) cr=${1:-} cw=${2:-} ;;
+            rpc) cc=${1:-} ;;
+            proc2) if [ "$#" -ge 10 ]; then o2r=$8 o2w=${10} ops="${ops}2"; fi ;;
+            proc3) if [ "$#" -ge 9 ]; then o3r=$8 o3w=$9 ops="${ops}3"; fi ;;
+            proc4ops) if [ "$#" -ge 40 ]; then o4r=${27} o4w=${40} ops="${ops}4"; fi ;;
         esac
-        [ -z "$cr" ] || [ -z "$cw" ] || [ -z "$cc" ] || break
-    done < "$proc/net/rpc/nfsd" || return 1
+    done < "$proc/net/rpc/nfsd" || { set +f; return 1; }
+    set +f
     read_uptime || return 1
     now=$stamp
     [ "$now" -ge "$first" ] || return 1
-    for value in "$cr" "$cw" "$cc"; do
+    for value in "$cr" "$cw" "$cc" "$o2r" "$o2w" "$o3r" "$o3w" "$o4r" "$o4w"; do
         case "$value" in ''|*[!0-9]*) return 1 ;; esac
+        # Larger values mean the counters are not the 32-bit ones after all.
+        [ "${#value}" -le 10 ] && [ $(( value < two32 )) -eq 1 ] || return 1
     done
-    # Larger values mean the counters are not the 32-bit ones after all.
-    [ $(( cr < two32 && cw < two32 && cc < two32 )) -eq 1 ]
 }
+keep_ops() { p2r=$o2r p2w=$o2w p3r=$o3r p3w=$o3w p4r=$o4r p4w=$o4w pops=$ops; }
 save_state() {
-    if printf 'version 1\nboot %s\nepoch %s\ngen %s\ntime %s\nread %s\nwrite %s\nstep %s\nsave %s\n' \
-            "$boot" "$epoch" "$gen" "$last" "$tr" "$tw" "$step" "$save" > "$state/sampler.new" &&
+    if printf 'version 1\nboot %s\nepoch %s\ngen %s\ntime %s\nread %s\nwrite %s\nrops %s\nwops %s\nstep %s\nsave %s\n' \
+            "$boot" "$epoch" "$gen" "$last" "$tr" "$tw" "$tro" "$two" "$step" "$save" > "$state/sampler.new" &&
        mv -f "$state/sampler.new" "$state/sampler"; then
         :
     else
@@ -259,8 +272,9 @@ save_state() {
     saved=$last
 }
 new_epoch() { # new_epoch REASON - totals restart at 0
-    epoch=$now gen=0 tr=0 tw=0
+    epoch=$now gen=0 tr=0 tw=0 tro=0 two=0
     pr=$cr pw=$cw pc=$cc last=$now prev_first=$first
+    keep_ops
     log "counting from 0: $1"
     save_state
 }
@@ -287,7 +301,11 @@ while :; do
         [ "$bdt" -le 7000 ] || bdt=7000
         # A reset (only on loading the nfsd module) sets every counter to
         # 0. The RPC call counter can only wrap from just below 2^32.
-        if [ $(( cc < pc && dt < 42950 && pc < two32 - callmax * dt )) -eq 1 ]; then
+        # The lines of a loaded nfsd module do not come and go; if they
+        # do, the operation counts cannot be continued.
+        if [ "$ops" != "$pops" ]; then
+            new_epoch 'nfsd operation counters changed'
+        elif [ $(( cc < pc && dt < 42950 && pc < two32 - callmax * dt )) -eq 1 ]; then
             new_epoch 'nfsd statistics were reset'
         else
             dr=$(( (cr - pr + two32) % two32 ))
@@ -303,7 +321,12 @@ while :; do
                 fast=yes
             fi
             tr=$((tr + dr)) tw=$((tw + dw))
+            # READ/WRITE counts wrap only after 2^32 operations: at most
+            # once per sample, so the increment modulo 2^32 is exact.
+            tro=$(( tro + (o2r - p2r + two32) % two32 + (o3r - p3r + two32) % two32 + (o4r - p4r + two32) % two32 ))
+            two=$(( two + (o2w - p2w + two32) % two32 + (o3w - p3w + two32) % two32 + (o4w - p4w + two32) % two32 ))
             pr=$cr pw=$cw pc=$cc last=$now prev_first=$first
+            keep_ops
             # awk, which computes the rates, is exact up to 2^53.
             if [ $(( tr > 4503599627370496 || tw > 4503599627370496 )) -eq 1 ]; then
                 new_epoch 'the totals reached 2^52'

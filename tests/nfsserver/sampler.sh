@@ -1,7 +1,10 @@
 #!/bin/sh
 # Drive nfsserver-sampler.sh through scripted samples. A fake sleep moves
 # a fixture /proc forward one line of a scenario per pass:
-#   "uptime_cs io_read io_write rpc_calls", or "-" for nfsd being absent.
+#   "uptime_cs io_read io_write rpc_calls [reads writes [nov2]]", or "-"
+#   for nfsd being absent. reads/writes go into proc2, proc3 and proc4ops
+#   alike (proc2 left out with "nov2"), so the totals grow by three (two)
+#   times their increments.
 set -u
 here=$(cd "$(dirname "$0")/../.." && pwd) || exit 1
 tmp=$(mktemp -d) || exit 1
@@ -46,6 +49,18 @@ line=$(sed -n "${pos}p" "$FAKE_DIR/scenario")
 printf '%s\n' "$pos" > "$FAKE_DIR/pos"
 if [ "$line" = - ]; then rm -f "$FAKE_DIR/proc/net/rpc/nfsd"; exit 0; fi
 set -- $line
+# nfsd FIELDS... - the file as the kernel prints it, with READ/WRITE at
+# NFSv2 procedures 6/8, NFSv3 6/7 and NFSv4 operations 25/38.
+nfsd() {
+    printf 'rc 0 0 0\nfh 0 0 0 0 0\nio %s %s\nth 8 0\nrpc %s 0 0 0 0\n' "$2" "$3" "$4"
+    awk -v r="${5:-0}" -v w="${6:-0}" -v v2="${7:-}" 'BEGIN {
+        if (v2 != "nov2") {
+            printf "proc2 18"; for (i = 0; i < 18; i++) printf " %s", (i == 6 ? r : i == 8 ? w : 0); print ""
+        }
+        printf "proc3 22"; for (i = 0; i < 22; i++) printf " %s", (i == 6 ? r : i == 7 ? w : 0); print ""
+        printf "proc4ops 76"; for (i = 0; i < 76; i++) printf " %s", (i == 25 ? r : i == 38 ? w : 0); print ""
+    }'
+}
 printf '%d.%02d 1.00\n' $(($1 / 100)) $(($1 % 100)) > "$FAKE_DIR/proc/uptime"
 # On the second sample the FIFO rendezvous advances uptime after the
 # sampler has read its opening timestamp but before it gets the counters.
@@ -56,12 +71,11 @@ if [ "$pos" -eq 2 ] && [ -n "${FAKE_RPC_DELAY_CS:-}" ]; then
         exec 3>"$rpc" || exit 1
         late=$(($1 + FAKE_RPC_DELAY_CS))
         printf '%d.%02d 1.00\n' $((late / 100)) $((late % 100)) > "$FAKE_DIR/proc/uptime"
-        printf 'io %s %s\nrpc %s 0 0 0 0\n' "$2" "$3" "$4" >&3
+        nfsd "$@" >&3
     ) </dev/null >/dev/null 2>&1 &
     exit 0
 fi
-printf 'rc 0 0 0\nfh 0 0 0 0 0\nio %s %s\nth 8 0\nrpc %s 0 0 0 0\n' "$2" "$3" "$4" \
-    > "$FAKE_DIR/proc/net/rpc/nfsd"
+nfsd "$@" > "$FAKE_DIR/proc/net/rpc/nfsd"
 EOF
 chmod +x "$tmp/bin/uname" "$tmp/bin/sleep" || exit 1
 PATH="$tmp/bin:$PATH"
@@ -94,6 +108,21 @@ expect epoch 100000; expect gen 0; expect time 100300
 expect read 4294967296; expect write 4294968296; expect step 1; expect boot sampler-boot
 # The format nfsserver.awk reads (pinned there with the same keys).
 expect version 1
+expect rops 0; expect wops 0
+
+# READ/WRITE counts of the same snapshots: NFSv2, v3 and v4 added up,
+# each counter wrapping on its own (3 x 396 and 3 x 30).
+scenario '100000 0 0 1 4294967000 10' '100100 4096 8192 2 100 40'
+run 2 || fail 'exit status'
+expect rops 1188; expect wops 90
+# Without NFSv2 (newer kernels): v3 and v4 only.
+scenario '100000 0 0 1 10 10 nov2' '100100 1 1 2 20 30 nov2'
+run 2 || fail 'exit status'
+expect rops 20; expect wops 40
+# The lines of a loaded module do not change; if they do, start over.
+scenario '100000 0 0 1 10 10' '100100 1 1 2 20 20 nov2'
+run 2 || fail 'exit status'
+expect epoch 100100; expect rops 0; logs 'nfsd operation counters changed'
 
 # 1.5 s between two samples at 25 Gbit/s: one more wrap would have fitted.
 scenario '100000 0 0 1' '100150 100 100 2'

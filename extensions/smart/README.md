@@ -374,8 +374,11 @@ The packages built from this repository do steps 1–3 automatically.
 `smartctl` needs raw device access, but the Xymon client runs as user
 `xymon`. Install the rules from `sudoers.example` (as
 `/etc/sudoers.d/xymon-smart` on Linux, `/usr/local/etc/sudoers.d/` on
-FreeBSD). Without root/sudo the column reports `clear` with a hint —
-never wrong data.
+FreeBSD) with `visudo -f`: it checks the syntax before saving and
+creates the file as root with mode 0440. A copied file needs
+`chown root:root`, `chmod 0440` and, with SELinux, `restorecon`;
+`visudo -c` checks the result. Without root/sudo the column reports
+`clear` with a hint — never wrong data.
 
 Every rule in the file is commented out; uncomment one of three
 variants. smart.sh runs exactly these commands as root, with the
@@ -391,31 +394,55 @@ mmc extcsd read DEV                        # eMMC
 - **A — regular expressions** (recommended where available, sudo
   1.9.10 or later: Ubuntu 24.04, EL 10, FreeBSD): allows only these
   calls, for every disk the scan finds and every `-d TYPE`. Other
-  options in a `device` line need an extra line.
+  options in a `device` line need an extra line. **Not before sudo
+  1.9.10** (EL 8 and older EL 9 minor releases: 1.9.5p2; current
+  Rocky Linux 9 ships 1.9.17p2, check `sudo -V`): there the `,` in the
+  device type list separates two commands, so visudo rejects the file,
+  and sudo (1.9.4 and later) drops that entry and prints the syntax
+  error on every call.
 - **B — exact arguments** (every sudo, including sudo < 1.9.10 on
-  Ubuntu 22.04 and EL 8/9, and sudo-rs, the default `sudo` of Ubuntu
-  26.04): one line per disk, written as smart.sh calls it.
+  Ubuntu 22.04, EL 8 and older EL 9, and sudo-rs, the default `sudo` of Ubuntu
+  26.04): one line per disk, written as smart.sh calls it, plus the
+  line for `--version` and `--scan` (the sudo probe needs it).
 - **C — the bare command**, which this file shipped up to 0.35.1: a
   rule without arguments lets the xymon user run `smartctl` with
   **any** arguments as root — `-s off`, `-t long`, `-X`, `--set=…`
   included.
+
+With variant B, prefer stable device paths. `sdX` names can change
+between boots, above all on hosts with SAN LUNs or multipath devices,
+and a rule for `/dev/sdc` would then let the xymon user query a
+different device. Name the local disks in `smart.cfg`
+(`device /dev/disk/by-id/wwn-0x…`; `ls -l /dev/disk/by-id/ | grep wwn-`
+lists them) and use the same path in the rule: sudo compares the
+arguments as text and does not resolve links. Such hosts need `device`
+lines anyway, or smart.sh queries every path `smartctl --scan` lists,
+LUNs included, and reports them as unreadable. The graphs keep their
+names, which come from the serial number (`DEVICE_NAMING`).
 
 A `*` in the arguments is no way out: it matches white space too, so
 `smartctl -i -H -A *` also allows `smartctl -i -H -A -s off /dev/sda`,
 and `mmc extcsd read /dev/mmcblk*` accepts any trailing text after the
 device name. sudo-rs knows neither wildcards inside the arguments nor
 regular expressions (`sudoers-rs(5)`). The sudo versions per platform
-are listed in the file; check yours with `sudo -V`. `tests/run.sh`
-checks the shipped file and the compatible rules with `visudo -c`
-(variant B on sudo-rs; all variants on classic sudo 1.9.10+) and the
-regular expressions of variant A against the calls smart.sh makes and
+are listed in the file; check yours with `sudo -V`.
+`tests/smart/sudoers-check.sh`, run by `tests/run.sh` and in CI on
+Rocky Linux 8, 9 and 10, checks each variant with that system's
+`visudo -c`: classic sudo 1.9.10+ accepts all three, older classic sudo
+must reject A and accept B and C, sudo-rs accepts B. `tests/run.sh`
+also checks the regular expressions of variant A against the calls
+smart.sh makes and
 against writing commands such as `-s off` — with `grep -E` the way
 sudoers(5) describes the matching, not with sudo itself, which would
 need root. With sudo itself, variant A was checked on Rocky Linux 10.3
 (sudo 1.9.17p2, `sudo -l -U xymon /usr/sbin/smartctl …`): the calls of
 smart.sh - also with `-d sat` and `-d megaraid,0` - are allowed;
 `-s off`, `-t long`, `-X`, `--set=…`, a second device, `/dev/../…`
-and `-d "sat -s off"` as one argument are refused.
+and `-d "sat -s off"` as one argument are refused. Variant B with
+`/dev/disk/by-id/wwn-…` paths and matching `device` lines was checked
+on Rocky Linux 8.10 (sudo 1.9.5p2, smartctl 7.1) next to 40 SAN LUN
+paths: `sudo -n` runs `smartctl --version` and the per-disk call for a
+named disk.
 
 ### Manual test run
 

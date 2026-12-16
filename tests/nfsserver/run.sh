@@ -67,6 +67,8 @@ age; export_sample 92 62914660; run
 awk -v rate="$(value nfsexport,+home read)" 'BEGIN {exit !(rate>0.94 && rate<=1)}' || exit 1
 age; run
 [ "$(value nfsserver read)" = 0 ] && [ "$(value nfsmeta close)" = U ] || exit 1
+# No READ in the interval: there is no I/O size, not a division by 0.
+[ "$(value nfsiosize read)" = U ] || { cat "$tmp/output"; exit 1; }
 age; export_sample 105 62914660; run
 [ "$(value nfsexport,+home read)" = U ] || exit 1
 printf '# Version 1.1\n' > "$p/fs/nfsd/export_stats"
@@ -107,7 +109,7 @@ fakepath="$tmp/bin:$PATH"
     captures=$here/tests/nfsserver/data/rocky10-field
     status_graphs=$(sed -n 's/^GRAPHS_nfsserver="\([^"]*\)"$/\1/p' \
         "$here/extensions/nfsserver/server/xymonserver.d/nfsserver.cfg" | tr ',' ' ')
-    [ "$status_graphs" = 'nfsserver nfsmeta nfsrpc nfserrors' ] || {
+    [ "$status_graphs" = 'nfsserver nfsbytes nfsiosize nfsmeta nfsrpc nfserrors' ] || {
         echo "unexpected status graph list: $status_graphs" >&2; exit 1
     }
     mkdir "$tmp/field-bin" || exit 1
@@ -123,6 +125,8 @@ DATE
         PATH="$tmp/field-bin:$fakepath" FAKE_KERNEL=6.12.0 run
         has 'green .* - NFS server running \(16 threads\)$'
         for graph in $status_graphs; do
+            # Without byte rates these two are empty images, as documented.
+            case "$graph:${NFSSERVER_GLOBAL_BYTES:-}" in nfsbytes:no|nfsiosize:no) continue ;; esac
             grep -Fxq "[$graph.rrd]" "$tmp/output" || { echo "missing $graph in $1" >&2; exit 1; }
         done
     }
@@ -135,6 +139,7 @@ DATE
         'nfsmeta getattr 11.6666667' 'nfsmeta lookup 1.33333333' 'nfsmeta readdir 0' \
         'nfsmeta open 0.666666667' 'nfsmeta close 0' 'nfsrpc calls 60.3333333' \
         'nfsbytes read 21.3333333' 'nfsbytes write 21.3333333' \
+        'nfsiosize read 1024' 'nfsiosize write 1024' \
         'nfserrors badcalls 0' 'nfserrors stale 0' 'nfscache entries 0' 'nfscachepct percent 0' \
         'nfscachemem mib 0' 'nfsfiles inodes 0' 'nfsfiles lru 0' 'nfsrdma recv 0' \
         'nfsrdma read 0' 'nfsrdma write 0' 'nfsrdma sq_starve 0' \
@@ -165,7 +170,7 @@ DATE
     lacks '^\[nfsrdma\.rrd\]$'
     MACHINE=rocky8-like NFSSERVER_GLOBAL_BYTES=no
     capture rocky8-like
-    lacks '^\[(nfsbytes|nfsfiles|nfsexport|nfsrdma)[,.]'
+    lacks '^\[(nfsbytes|nfsiosize|nfsfiles|nfsexport|nfsrdma)[,.]'
     echo 'ok: status graphs and rates from the Rocky field captures'
 ) || exit 1
 
@@ -178,11 +183,40 @@ for kernel in 5.14.0-503.el9.x86_64:yes 6.12.0-55.el10.x86_64:yes 5.11.0:no 4.18
     ) || { echo "GLOBAL_BYTES=auto wrong for ${kernel%:*}" >&2; exit 1; }
 done
 
+# Byte counters also include NFSv2, whose operation counts are not
+# part of the v3/v4 operation graphs. They must be in the size denominator.
+(
+    MACHINE=mixed-nfs; export MACHINE
+    mixed_rpc() {
+        rpc "$1"
+        awk -v val="$1" 'BEGIN {
+            printf "proc2 18"
+            for (i = 0; i < 18; i++) printf " %d", (i == 6 || i == 8 ? val : 0)
+            print ""
+        }' >> "$p/net/rpc/nfsd"
+        prev="$tmp/nfsserver-$MACHINE/previous"
+        if [ -f "$prev" ]; then
+            awk 'NR==1 {$2-=60} {print}' "$prev" > "$tmp/mixed-aged" &&
+                mv "$tmp/mixed-aged" "$prev" || exit 1
+        fi
+    }
+    mixed_rpc 100; run
+    mixed_rpc 160; run
+    awk -v r="$(value nfsiosize read)" -v w="$(value nfsiosize write)" \
+        'BEGIN {exit !(r > .32 && r < .34 && w == 2)}' ||
+        { cat "$tmp/output"; exit 1; }
+    mixed_rpc 220
+    rpc 220
+    run
+    [ "$(value nfsiosize read)" = U ] || exit 1
+) || exit 1
+
 # Rocky 8: GLOBAL_BYTES=auto takes the 64-bit totals of nfsserver-sampler.sh.
 sstate="$tmp/nfsserver-nfstest/sampler"
-sampled() { # sampled TIME_CS READ WRITE [GEN] - its state; uptime 1 s later
+sampled() { # sampled TIME_CS READ WRITE [GEN [READS WRITES]] - its state; uptime 1 s later
     printf 'version 1\nboot test-boot\nepoch 10000\ngen %s\ntime %s\nread %s\nwrite %s\nstep 1\n' \
         "${4:-0}" "$1" "$2" "$3" > "$sstate"
+    [ -z "${5:-}" ] || printf 'rops %s\nwops %s\n' "$5" "$6" >> "$sstate"
     printf '%d.%02d 1.00\n' $((($1 + 100) / 100)) $((($1 + 100) % 100)) > "$p/uptime"
 }
 rocky8() { # rocky8 [KERNEL] - one run with GLOBAL_BYTES=auto
@@ -204,7 +238,10 @@ has '^status nfstest.nfsserver green'
 has '^Byte counters: 32 bit, sampled every 1 s for 6 min, 0 ambiguous intervals \(last published sample 1 s ago\)$'
 bytes U U
 # 300 s later on the sampler's clock: 300 MiB read, 600 MiB written.
+age; rpc 280
 sampled 80000 314572800 629145600; rocky8; bytes 1 2
+[ "$(value nfsserver read)" != U ] && [ "$(value nfsserver read)" != 0 ] || exit 1
+[ "$(value nfsiosize read)" = U ] || { cat "$tmp/output"; exit 1; }
 # An ambiguous interval in between: no rate for this window, then again.
 sampled 110000 629145600 1258291200 1; rocky8; bytes U U
 sampled 140000 943718400 1887436800 1; rocky8; bytes 1 2
@@ -216,6 +253,22 @@ printf '1740.00 1.00\n' > "$p/uptime"
 rocky8; has '^status nfstest.nfsserver green'; bytes 1 2
 printf '1821.00 1.00\n' > "$p/uptime"
 rocky8; has '^status nfstest.nfsserver yellow .* NFS byte sampler stopped updating'; bytes U U
+# Since 0.39.2 the sampler also counts READ and WRITE in its snapshots:
+# the mean I/O size of exactly the byte window. 300 MiB in 300 READs is
+# 1024 KiB, 600 MiB in 1200 WRITEs 512 KiB; the first sample of a
+# window has nothing to compare with. (Without rops/wops, as from an
+# older sampler, it stays unknown - see above.)
+sampled 200000 0 0 2 0 0; rocky8
+[ "$(value nfsiosize read)" = U ] || { cat "$tmp/output"; exit 1; }
+sampled 230000 314572800 629145600 2 300 1200; rocky8; bytes 1 2
+if [ "$(value nfsiosize read)" != 1024 ] || [ "$(value nfsiosize write)" != 512 ]; then
+    cat "$tmp/output"; echo 'nfsiosize: expected 1024 512' >&2; exit 1
+fi
+# No READ in the window: no size, not a division by 0.
+sampled 260000 314572800 943718400 2 300 1500; rocky8
+if [ "$(value nfsiosize read)" != U ] || [ "$(value nfsiosize write)" != 1024 ]; then
+    cat "$tmp/output"; exit 1
+fi
 # A sampler that stopped updating.
 sampled 140000 943718400 1887436800 1
 printf '2000.00 1.00\n' > "$p/uptime"
