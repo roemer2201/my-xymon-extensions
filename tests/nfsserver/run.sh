@@ -109,7 +109,7 @@ fakepath="$tmp/bin:$PATH"
     captures=$here/tests/nfsserver/data/rocky10-field
     status_graphs=$(sed -n 's/^GRAPHS_nfsserver="\([^"]*\)"$/\1/p' \
         "$here/extensions/nfsserver/server/xymonserver.d/nfsserver.cfg" | tr ',' ' ')
-    [ "$status_graphs" = 'nfsserver nfsmeta nfsrpc nfserrors' ] || {
+    [ "$status_graphs" = 'nfsserver nfsbytes nfsiosize nfsmeta nfsrpc nfserrors' ] || {
         echo "unexpected status graph list: $status_graphs" >&2; exit 1
     }
     mkdir "$tmp/field-bin" || exit 1
@@ -125,6 +125,8 @@ DATE
         PATH="$tmp/field-bin:$fakepath" FAKE_KERNEL=6.12.0 run
         has 'green .* - NFS server running \(16 threads\)$'
         for graph in $status_graphs; do
+            # Without byte rates these two are empty images, as documented.
+            case "$graph:${NFSSERVER_GLOBAL_BYTES:-}" in nfsbytes:no|nfsiosize:no) continue ;; esac
             grep -Fxq "[$graph.rrd]" "$tmp/output" || { echo "missing $graph in $1" >&2; exit 1; }
         done
     }

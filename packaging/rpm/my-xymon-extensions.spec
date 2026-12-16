@@ -519,9 +519,10 @@ exit 0
 - nfsserver graphs: every legend shows cur, min, max and avg (was cur
   only), with the columns aligned within each graph.
 - nfsserver: new series nfsiosize, the mean KiB per READ and per WRITE
-  operation (byte rate divided by operation rate), graphed on the
-  Trends page next to nfsbytes; server/README.md shows how to put both
-  on the status page where every NFS server sends the byte rates.
+  operation (byte rate divided by operation rate). The status page now
+  shows nfsbytes and nfsiosize as well; on a host without byte rates
+  (kernel before 5.12 without the sampler) they are empty images.
+  server/README.md shows how to go back to the four graphs.
 
 * Tue Dec 01 2026 roemer2201 <r.oliver@web.de> - 0.39.1-1
 - nfsserver: show the four core graphs on the status page and discover

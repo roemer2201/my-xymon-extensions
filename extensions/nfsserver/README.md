@@ -78,8 +78,10 @@ the raw 32-bit counters every five minutes and gives no reliable
 throughput. The operation and RPC counters are 32 bit too, but wrap only
 after 2^32 operations.
 
-The status page shows operation, metadata, RPC and error rates. The host's
-Trends page also shows optional graphs for which RRDs exist. A Rocky 8.10
+The status page shows operation rates, throughput, I/O size, metadata,
+RPC and error rates; without the sampler, throughput and I/O size are
+empty images on Rocky 8. The host's Trends page also shows the other
+optional graphs for which RRDs exist. A Rocky 8.10
 kernel lacks /proc/fs/nfsd/filecache and export_stats (fs/nfsd/nfsctl.c),
 so it produces neither file-cache nor per-export RRDs. RDMA requires a
 listener and transport statistics. In auto mode, global throughput on
