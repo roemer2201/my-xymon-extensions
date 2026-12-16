@@ -516,6 +516,8 @@ exit 0
   install notes name visudo -f and mode 0440.
 - CI: build the rpm on Rocky Linux 8 as well, and check the sudoers
   variants against the visudo of Rocky Linux 8, 9 and 10.
+- nfsserver graphs: every legend shows cur, min, max and avg (was cur
+  only), with the columns aligned within each graph.
 
 * Tue Dec 01 2026 roemer2201 <r.oliver@web.de> - 0.39.1-1
 - nfsserver: show the four core graphs on the status page and discover
