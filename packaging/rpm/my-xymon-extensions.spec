@@ -518,6 +518,10 @@ exit 0
   variants against the visudo of Rocky Linux 8, 9 and 10.
 - nfsserver graphs: every legend shows cur, min, max and avg (was cur
   only), with the columns aligned within each graph.
+- nfsserver: new series nfsiosize, the mean KiB per READ and per WRITE
+  operation (byte rate divided by operation rate), graphed on the
+  Trends page next to nfsbytes; server/README.md shows how to put both
+  on the status page where every NFS server sends the byte rates.
 
 * Tue Dec 01 2026 roemer2201 <r.oliver@web.de> - 0.39.1-1
 - nfsserver: show the four core graphs on the status page and discover

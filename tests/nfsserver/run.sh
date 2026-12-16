@@ -67,6 +67,8 @@ age; export_sample 92 62914660; run
 awk -v rate="$(value nfsexport,+home read)" 'BEGIN {exit !(rate>0.94 && rate<=1)}' || exit 1
 age; run
 [ "$(value nfsserver read)" = 0 ] && [ "$(value nfsmeta close)" = U ] || exit 1
+# No READ in the interval: there is no I/O size, not a division by 0.
+[ "$(value nfsiosize read)" = U ] || { cat "$tmp/output"; exit 1; }
 age; export_sample 105 62914660; run
 [ "$(value nfsexport,+home read)" = U ] || exit 1
 printf '# Version 1.1\n' > "$p/fs/nfsd/export_stats"
@@ -135,6 +137,7 @@ DATE
         'nfsmeta getattr 11.6666667' 'nfsmeta lookup 1.33333333' 'nfsmeta readdir 0' \
         'nfsmeta open 0.666666667' 'nfsmeta close 0' 'nfsrpc calls 60.3333333' \
         'nfsbytes read 21.3333333' 'nfsbytes write 21.3333333' \
+        'nfsiosize read 1024' 'nfsiosize write 1024' \
         'nfserrors badcalls 0' 'nfserrors stale 0' 'nfscache entries 0' 'nfscachepct percent 0' \
         'nfscachemem mib 0' 'nfsfiles inodes 0' 'nfsfiles lru 0' 'nfsrdma recv 0' \
         'nfsrdma read 0' 'nfsrdma write 0' 'nfsrdma sq_starve 0' \
@@ -165,7 +168,7 @@ DATE
     lacks '^\[nfsrdma\.rrd\]$'
     MACHINE=rocky8-like NFSSERVER_GLOBAL_BYTES=no
     capture rocky8-like
-    lacks '^\[(nfsbytes|nfsfiles|nfsexport|nfsrdma)[,.]'
+    lacks '^\[(nfsbytes|nfsiosize|nfsfiles|nfsexport|nfsrdma)[,.]'
     echo 'ok: status graphs and rates from the Rocky field captures'
 ) || exit 1
 

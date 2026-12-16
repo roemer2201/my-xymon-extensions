@@ -57,6 +57,13 @@ function collect_ops(proto,indices,    i,k,idx) {
     }
     if (proto == "v3") ops[proto,"readdirplus"] = counter("v3.readdirplus", $20)
 }
+# Mean payload per READ or WRITE operation in KiB: the byte rate divided
+# by the operation rate (NFSv3 and NFSv4) of the same interval. Without
+# operations there is no size, so an idle interval is unknown.
+function iosize(b,o) {
+    if (b == "U" || b == "" || o == "U" || o == "" || o+0 <= 0) return "U"
+    return b / o / 1024
+}
 function op(k,    p,v,total) {
     if (!("v3" in protocols) && !("v4" in protocols)) return "U"
     # OPEN and CLOSE exist only in v4. For shared operations, dropping
@@ -234,6 +241,8 @@ END {
         section("nfsbytes")
         gauge("read",rd == "U" || rd == "" ? "U" : rd/1048576)
         gauge("write",wr == "U" || wr == "" ? "U" : wr/1048576)
+        section("nfsiosize")
+        gauge("read",iosize(rd,op("read"))); gauge("write",iosize(wr,op("write")))
     }
     if (("cache","num entries") in cache) {
         entries=cache["cache","num entries"]; maxent=cache["cache","max entries"]

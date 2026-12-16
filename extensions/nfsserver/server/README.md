@@ -12,6 +12,25 @@ directory. Optional graphs are registered for the host's Trends page, which
 discovers existing RRDs. A host needs a first RRD update before its status
 graphs can render. Configure alerts on the nfsserver column.
 
+### Throughput and I/O size on the status page
+
+`nfsbytes` (payload MiB/s) and `nfsiosize` (KiB per READ/WRITE) appear on
+the Trends page of every host that sends them. To show them on the status
+page as well, add a file of your own after the shipped one, e.g.
+`xymonserver.d/nfsserver.local.cfg`, so a package or a fresh copy of
+`nfsserver.cfg` does not overwrite it:
+
+```
+GRAPHS_nfsserver="nfsserver,nfsbytes,nfsiosize,nfsmeta,nfsrpc,nfserrors"
+```
+
+Xymon reads the files of a `directory` in name order (`lib/stackio.c`
+sorts them; `nfsserver.cfg` comes before `nfsserver.local.cfg`), and the
+last assignment wins. The list applies to every host's nfsserver
+column: do this only where all NFS servers send the byte rates (Linux
+5.12 or later, or the sampler running), or hosts without them show two
+empty images. The CGIs read the file on each request; reload the page.
+
 On upgrade, an existing `nfsexport,+.rrd` can still appear in Trends. After
 confirming that / is absent from etab and that new polls have stopped
 updating the file, you can archive it outside the host's RRD directory.

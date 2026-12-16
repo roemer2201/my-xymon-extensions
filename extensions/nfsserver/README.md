@@ -37,6 +37,13 @@ whitespace in these settings. The task ships with no site-specific paths.
   5.12 and later (Rocky 9 and 10), where nfsd keeps its byte counters as
   64-bit per-CPU counters (fs/nfsd/stats.c). On older kernels the
   nfsserver-sampler task provides them; see "Byte sampler" below.
+* With the payload rates, the mean I/O size in KiB per READ and per WRITE
+  operation (nfsiosize): the byte rate divided by the NFSv3 and NFSv4
+  operation rate of the same interval. An interval without such
+  operations is unknown. Large values mean large sequential transfers
+  (up to the mount's rsize/wsize), small ones many small requests. With
+  the 32-bit counters of older kernels lost increments make it a lower
+  bound, like the byte rates.
 * Reply-cache entries, occupancy and reported memory; file-cache inodes/LRU
   when available. Transport events/s and send queue starvation when an RDMA
   listener and readable transport statistics are present.
