@@ -213,9 +213,10 @@ done
 
 # Rocky 8: GLOBAL_BYTES=auto takes the 64-bit totals of nfsserver-sampler.sh.
 sstate="$tmp/nfsserver-nfstest/sampler"
-sampled() { # sampled TIME_CS READ WRITE [GEN] - its state; uptime 1 s later
+sampled() { # sampled TIME_CS READ WRITE [GEN [READS WRITES]] - its state; uptime 1 s later
     printf 'version 1\nboot test-boot\nepoch 10000\ngen %s\ntime %s\nread %s\nwrite %s\nstep 1\n' \
         "${4:-0}" "$1" "$2" "$3" > "$sstate"
+    [ -z "${5:-}" ] || printf 'rops %s\nwops %s\n' "$5" "$6" >> "$sstate"
     printf '%d.%02d 1.00\n' $((($1 + 100) / 100)) $((($1 + 100) % 100)) > "$p/uptime"
 }
 rocky8() { # rocky8 [KERNEL] - one run with GLOBAL_BYTES=auto
@@ -252,6 +253,22 @@ printf '1740.00 1.00\n' > "$p/uptime"
 rocky8; has '^status nfstest.nfsserver green'; bytes 1 2
 printf '1821.00 1.00\n' > "$p/uptime"
 rocky8; has '^status nfstest.nfsserver yellow .* NFS byte sampler stopped updating'; bytes U U
+# Since 0.39.2 the sampler also counts READ and WRITE in its snapshots:
+# the mean I/O size of exactly the byte window. 300 MiB in 300 READs is
+# 1024 KiB, 600 MiB in 1200 WRITEs 512 KiB; the first sample of a
+# window has nothing to compare with. (Without rops/wops, as from an
+# older sampler, it stays unknown - see above.)
+sampled 200000 0 0 2 0 0; rocky8
+[ "$(value nfsiosize read)" = U ] || { cat "$tmp/output"; exit 1; }
+sampled 230000 314572800 629145600 2 300 1200; rocky8; bytes 1 2
+if [ "$(value nfsiosize read)" != 1024 ] || [ "$(value nfsiosize write)" != 512 ]; then
+    cat "$tmp/output"; echo 'nfsiosize: expected 1024 512' >&2; exit 1
+fi
+# No READ in the window: no size, not a division by 0.
+sampled 260000 314572800 943718400 2 300 1500; rocky8
+if [ "$(value nfsiosize read)" != U ] || [ "$(value nfsiosize write)" != 1024 ]; then
+    cat "$tmp/output"; exit 1
+fi
 # A sampler that stopped updating.
 sampled 140000 943718400 1887436800 1
 printf '2000.00 1.00\n' > "$p/uptime"

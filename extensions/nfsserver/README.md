@@ -41,9 +41,10 @@ whitespace in these settings. The task ships with no site-specific paths.
   The collector divides byte and operation deltas from the same pair of
   kernel snapshots. The operation count includes NFSv2 when present,
   because the global byte counters include it too. Zero operations or
-  an invalid delta produce an unknown sample. Byte-sampler mode keeps
-  reporting throughput but leaves I/O size unknown: its byte totals
-  cover a different interval from the operation counters.
+  an invalid delta produce an unknown sample. In byte-sampler mode the
+  sampler counts READ and WRITE (v2, v3 and v4) in the same snapshots as
+  the bytes, and the size covers exactly the byte window; a state from
+  a sampler before 0.39.2, without those counts, leaves it unknown.
 * Reply-cache entries, occupancy and reported memory; file-cache inodes/LRU
   when available. Transport events/s and send queue starvation when an RDMA
   listener and readable transport statistics are present.
@@ -79,9 +80,9 @@ throughput. The operation and RPC counters are 32 bit too, but wrap only
 after 2^32 operations.
 
 The status page shows operation rates, throughput, I/O size, metadata,
-RPC and error rates. On Rocky 8 the sampler fills the throughput graph;
-the I/O size graph has no samples. The host's Trends page also shows the other
-optional graphs for which RRDs exist. A Rocky 8.10
+RPC and error rates. On Rocky 8 the sampler fills the throughput and
+I/O size graphs. The host's Trends page also shows the other optional
+graphs for which RRDs exist. A Rocky 8.10
 kernel lacks /proc/fs/nfsd/filecache and export_stats (fs/nfsd/nfsctl.c),
 so it produces neither file-cache nor per-export RRDs. RDMA requires a
 listener and transport statistics. In auto mode, global throughput on
@@ -113,9 +114,12 @@ it logs once that there is nothing to sample and idles. It reads the
 same nfsserver.cfg and needs no other rights than nfsserver.sh.
 
 * Every SAMPLER_STEP seconds (1, or 0.5 where sleep accepts fractions) it
-  reads the io and rpc counters between two /proc/uptime timestamps
-  (1/100 s), then adds the 32-bit increments to 64-bit totals. The two
-  timestamps bound the interval even if a read or the process is delayed.
+  reads the io and rpc counters and the READ/WRITE counts of NFSv2, v3
+  and v4 between two /proc/uptime timestamps (1/100 s), then adds the
+  32-bit increments to 64-bit totals (rops and wops for the operations,
+  each counter wrapping on its own). The two timestamps bound the
+  interval even if a read or the process is delayed. If the set of
+  per-version lines in /proc/net/rpc/nfsd changes, the totals start over.
 * An interval is ambiguous when one more wrap would have fitted into it at
   SAMPLER_MAX_GBIT (default 25, per direction, the sum of all links that
   carry NFS), or when it counted faster than that plus 10 %. Such an

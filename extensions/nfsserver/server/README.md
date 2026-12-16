@@ -10,9 +10,9 @@ graphs: operations, payload throughput (`nfsbytes`), mean I/O size
 (`nfsiosize`), metadata, RPC calls and errors. Xymon 4.3.30 creates
 those links without checking the host's RRD directory, so a host
 without byte rates (kernel before 5.12 without nfsserver-sampler, or
-GLOBAL_BYTES=no) can show two empty images there. On older kernels the
-sampler can provide throughput, but its byte samples and the operation
-counts do not cover the same interval, so mean I/O size stays unknown.
+GLOBAL_BYTES=no) can show two empty images there. On older kernels
+nfsserver-sampler provides both: it counts bytes and READ/WRITE
+operations in the same snapshots.
 The other optional graphs are registered for the host's Trends page,
 which discovers existing RRDs. A host needs a first RRD update before
 its status graphs can render. Configure alerts on the nfsserver column.

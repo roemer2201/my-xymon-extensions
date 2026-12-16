@@ -75,6 +75,8 @@ function op(k,    p,v,total) {
 # Global bytes include NFSv2, even though the operation graphs cover
 # v3 and v4. Pair bytes and operations from the same two RPC snapshots.
 function iosize(k,b,    o) {
+    # The sampler counts bytes and operations in the same snapshots.
+    if (bytes == "sampler") return (k in sio) ? sio[k] : "U"
     if (bytes != "yes" || b == "U" || b == "") return "U"
     if (("v3." k in prev && !("v3" in protocols)) ||
         ("v4." k in prev && !("v4" in protocols))) return "U"
@@ -184,8 +186,9 @@ function span(s) {
 # Rates from the sampler's totals over the sampler's own clock. A new
 # epoch (sampler start, nfsd statistics reset) or an ambiguous interval
 # (gen) gives no common key with the previous run, so the rate is U.
-function sampled(    ok,key,sdt,age,publish,stale_after) {
+function sampled(    ok,key,sdt,age,publish,stale_after,dro,dwo) {
     rd = wr = "U"
+    sio["read"] = sio["write"] = "U"
     ok = sampler["version"] == "1" && sampler["boot"] == boot
     ok = ok && number(sampler["epoch"]) && number(sampler["gen"]) && number(sampler["time"])
     ok = ok && number(sampler["read"]) && number(sampler["write"])
@@ -208,12 +211,24 @@ function sampled(    ok,key,sdt,age,publish,stale_after) {
     print key "time", sampler["time"] > state
     print key "read", sampler["read"] > state
     print key "write", sampler["write"] > state
+    # READ/WRITE counts of the same sampler snapshots (since 0.39.2).
+    if (number(sampler["rops"]) && number(sampler["wops"])) {
+        print key "rops", sampler["rops"] > state
+        print key "wops", sampler["wops"] > state
+    }
     if ((key "time") in prev) {
         sdt = (sampler["time"] - prev[key "time"]) / 100
         if (sdt > 0 && sdt <= 600 && sampler["read"]+0 >= prev[key "read"]+0 &&
             sampler["write"]+0 >= prev[key "write"]+0) {
             rd = (sampler["read"] - prev[key "read"]) / sdt
             wr = (sampler["write"] - prev[key "write"]) / sdt
+            # Mean I/O size from bytes and operations of the same samples.
+            if ((key "rops") in prev && number(sampler["rops"])) {
+                dro = sampler["rops"] - prev[key "rops"]
+                dwo = sampler["wops"] - prev[key "wops"]
+                if (dro > 0) sio["read"] = (sampler["read"] - prev[key "read"]) / dro / 1024
+                if (dwo > 0) sio["write"] = (sampler["write"] - prev[key "write"]) / dwo / 1024
+            }
         }
     }
     info = "Byte counters: 32 bit, sampled every " sampler["step"] " s for " \

@@ -520,9 +520,11 @@ exit 0
   only), with the columns aligned within each graph.
 - nfsserver: show throughput and mean KiB per READ and WRITE on the
   status page. I/O size uses byte and operation deltas from the same
-  kernel snapshots, including NFSv2 operations when present. It stays
-  unknown when throughput comes from the independently timed sampler.
-  server/README.md shows how to go back to the four graphs.
+  kernel snapshots, including NFSv2 operations when present. With the
+  sampler (kernels before 5.12), the sampler also counts READ and WRITE
+  in its snapshots (rops/wops in its state), so the size covers exactly
+  its byte window. server/README.md shows how to go back to the four
+  graphs.
 
 * Tue Dec 01 2026 roemer2201 <r.oliver@web.de> - 0.39.1-1
 - nfsserver: show the four core graphs on the status page and discover
