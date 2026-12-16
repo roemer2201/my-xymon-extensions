@@ -1,10 +1,15 @@
 # sudoers rules for the Xymon "smart" extension.
 #
 # smartctl needs raw device access; the Xymon client usually runs as
-# user "xymon". Install this file with visudo -f:
+# user "xymon". Install this file with visudo -f, which checks the
+# syntax before saving and creates the file as root, mode 0440:
 #
 #   Linux:    visudo -f /etc/sudoers.d/xymon-smart
 #   FreeBSD:  visudo -f /usr/local/etc/sudoers.d/xymon-smart
+#
+# A file copied into place instead needs "chown root:root" and
+# "chmod 0440" (visudo -c reports other modes) and, on SELinux hosts,
+# "restorecon". Check the result with "visudo -c".
 #
 # Every rule below is commented out: uncomment the lines of ONE
 # variant, with your platform's smartctl path (Linux /usr/sbin/smartctl,
@@ -30,7 +35,11 @@
 #   "smartctl -i -H -A -s off /dev/sda". It restricts nothing; neither
 #   does "mmc extcsd read /dev/mmcblk*" restrict the device.
 # - Regular expressions (variant A) need sudo 1.9.10 or later. Older
-#   sudo reads "^...$" as a plain pattern that matches nothing, so the
+#   sudo (EL 8 and 9: 1.9.5p2) rejects variant A with a syntax error:
+#   outside a regular expression "," separates two commands, and the
+#   device type list "[a-z0-9,+/]" contains one. visudo refuses the
+#   file; sudo 1.9.4 and later drops that entry and prints the error on
+#   every call. The lines without "," parse but match nothing, so the
 #   column stays clear ("passwordless sudo ... is not configured").
 #   sudo-rs supports neither regular expressions nor wildcards inside
 #   the arguments (sudoers-rs(5)): use variant B there.
@@ -54,6 +63,7 @@
 # --- Variant A: regular expressions (sudo 1.9.10 or later) ----------
 # Only the calls smart.sh makes, for any disk the scan finds and any
 # smartctl device type ("-d sat", "-d megaraid,0", ...).
+# NOT for EL 8/9 (sudo 1.9.5p2): a syntax error there, see above.
 
 # Linux:
 #xymon ALL=(root) NOPASSWD: /usr/sbin/smartctl ^--(version|scan)$
@@ -69,10 +79,19 @@
 # list the disks with "smartctl --scan"; without "-n standby" if
 # NOSPINUP="no"; with the OPTS of its device line in smart.cfg. Outside
 # a regular expression, "," ":" "=" and "\" must be escaped with "\"
-# ("-d megaraid\,0"). sdX names can change between boots - adjust the
-# lines when they do, or name the disks in smart.cfg.
+# ("-d megaraid\,0"). Keep the first line: smart.sh probes sudo with
+# "smartctl --version".
+#
+# sdX names can change between boots, above all next to SAN LUNs or
+# multipath devices. Name the disks in smart.cfg with a stable path
+# (device /dev/disk/by-id/wwn-0x...) and write the same path here:
+# sudo compares the arguments as text and does not resolve links. On
+# such hosts device lines are needed anyway, or smart.sh queries every
+# path "smartctl --scan" lists, LUNs included. The wwn names of the
+# disks: ls -l /dev/disk/by-id/ | grep wwn-
 
 #xymon ALL=(root) NOPASSWD: /usr/sbin/smartctl --version, /usr/sbin/smartctl --scan
+#xymon ALL=(root) NOPASSWD: /usr/sbin/smartctl -i -H -A -n standby /dev/disk/by-id/wwn-0x5000c500a1b2c3d4
 #xymon ALL=(root) NOPASSWD: /usr/sbin/smartctl -i -H -A -n standby /dev/sda
 #xymon ALL=(root) NOPASSWD: /usr/sbin/smartctl -i -H -A -n standby /dev/nvme0
 #xymon ALL=(root) NOPASSWD: /usr/sbin/smartctl -i -H -A -n standby -d sat /dev/sdb

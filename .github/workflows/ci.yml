@@ -86,6 +86,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # EL 8 and 9 ship sudo 1.9.5p2, EL 10 1.9.17p2: the sudoers
+          # step below checks the smart rules against each.
+          - name: Rocky Linux 8
+            image: rockylinux:8
+            artifact: rpm-package-el8
           - name: Rocky Linux 9
             image: rockylinux:9
             artifact: rpm-package
@@ -104,6 +109,14 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: build/rpm/RPMS/noarch/*.rpm
+      # visudo of this release: variant A of smart's sudoers.example must
+      # be rejected before sudo 1.9.10 (a syntax error there), B and C
+      # accepted everywhere.
+      - name: Check the smart sudoers variants against this release's sudo
+        run: |
+          dnf install -y sudo
+          visudo -V | head -n 1
+          sh tests/smart/sudoers-check.sh
       # A Xymon client compiled by hand: other directory, no
       # xymon-client rpm to depend on. Installed for real here, so the
       # dependency list, the scriptlets and the dnf extension run
