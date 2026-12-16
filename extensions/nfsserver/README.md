@@ -37,13 +37,13 @@ whitespace in these settings. The task ships with no site-specific paths.
   5.12 and later (Rocky 9 and 10), where nfsd keeps its byte counters as
   64-bit per-CPU counters (fs/nfsd/stats.c). On older kernels the
   nfsserver-sampler task provides them; see "Byte sampler" below.
-* With the payload rates, the mean I/O size in KiB per READ and per WRITE
-  operation (nfsiosize): the byte rate divided by the NFSv3 and NFSv4
-  operation rate of the same interval. An interval without such
-  operations is unknown. Large values mean large sequential transfers
-  (up to the mount's rsize/wsize), small ones many small requests. With
-  the 32-bit counters of older kernels lost increments make it a lower
-  bound, like the byte rates.
+* Mean payload per READ and per WRITE operation in KiB (nfsiosize).
+  The collector divides byte and operation deltas from the same pair of
+  kernel snapshots. The operation count includes NFSv2 when present,
+  because the global byte counters include it too. Zero operations or
+  an invalid delta produce an unknown sample. Byte-sampler mode keeps
+  reporting throughput but leaves I/O size unknown: its byte totals
+  cover a different interval from the operation counters.
 * Reply-cache entries, occupancy and reported memory; file-cache inodes/LRU
   when available. Transport events/s and send queue starvation when an RDMA
   listener and readable transport statistics are present.
@@ -79,8 +79,8 @@ throughput. The operation and RPC counters are 32 bit too, but wrap only
 after 2^32 operations.
 
 The status page shows operation rates, throughput, I/O size, metadata,
-RPC and error rates; without the sampler, throughput and I/O size are
-empty images on Rocky 8. The host's Trends page also shows the other
+RPC and error rates. On Rocky 8 the sampler fills the throughput graph;
+the I/O size graph has no samples. The host's Trends page also shows the other
 optional graphs for which RRDs exist. A Rocky 8.10
 kernel lacks /proc/fs/nfsd/filecache and export_stats (fs/nfsd/nfsctl.c),
 so it produces neither file-cache nor per-export RRDs. RDMA requires a

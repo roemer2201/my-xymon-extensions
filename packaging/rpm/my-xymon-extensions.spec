@@ -518,10 +518,10 @@ exit 0
   variants against the visudo of Rocky Linux 8, 9 and 10.
 - nfsserver graphs: every legend shows cur, min, max and avg (was cur
   only), with the columns aligned within each graph.
-- nfsserver: new series nfsiosize, the mean KiB per READ and per WRITE
-  operation (byte rate divided by operation rate). The status page now
-  shows nfsbytes and nfsiosize as well; on a host without byte rates
-  (kernel before 5.12 without the sampler) they are empty images.
+- nfsserver: show throughput and mean KiB per READ and WRITE on the
+  status page. I/O size uses byte and operation deltas from the same
+  kernel snapshots, including NFSv2 operations when present. It stays
+  unknown when throughput comes from the independently timed sampler.
   server/README.md shows how to go back to the four graphs.
 
 * Tue Dec 01 2026 roemer2201 <r.oliver@web.de> - 0.39.1-1

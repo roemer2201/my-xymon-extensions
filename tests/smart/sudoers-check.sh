@@ -10,7 +10,12 @@
 # Usage: sudoers-check.sh [VISUDO]   (default: visudo)
 # Prints ok/FAIL lines; exits 1 if any expectation fails, 2 on misuse.
 set -u
+export LC_ALL=C
 
+if [ "$#" -gt 1 ]; then
+    printf 'Usage: %s [VISUDO]\n' "$0" >&2
+    exit 2
+fi
 case "${1:-}" in
     -h|--help)
         sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
@@ -38,29 +43,36 @@ fi
 sed -n '/^# --- Variant C:/,$s/^#xymon /xymon /p' "$example" > "$tmp/C"
 [ -s "$tmp/C" ] || { echo "FAIL: variant C not found" >&2; exit 2; }
 
-# "visudo version 1.9.5p2" -> kind and comparable version of classic sudo
-version=$("$visudo" -V 2>/dev/null | awk '$1 ~ /^visudo([.]ws)?$/ && $2 == "version" { print $3; exit }')
-if [ -n "$version" ]; then
-    if printf '%s\n' "$version" | awk '{ split($1, v, "[.p]")
-            exit !(v[1] > 1 || (v[1] == 1 && (v[2] > 9 || (v[2] == 9 && v[3] >= 10)))) }'; then
-        expect_a=accept kind="classic sudo $version"
-    else
-        expect_a=reject kind="classic sudo $version"
-    fi
-    expect_c=accept
-else
-    # sudo-rs: neither regular expressions nor wildcards in arguments.
-    expect_a=skip expect_c=skip kind="non-classic $visudo"
-fi
+# Modern sudo-rs identifies itself; older releases printed
+# "visudo version 0.x". Fail closed on an unknown version banner.
+banner=$("$visudo" -V 2>&1) ||
+    { printf 'FAIL: %s -V: %s\n' "$visudo" "$banner" >&2; exit 2; }
+parser=$(printf '%s\n' "$banner" | awk '
+    NR == 1 && $1 ~ /^visudo([.]ws)?$/ && $2 == "version" &&
+        $3 ~ /^[0-9]+[.][0-9]+([.][0-9]+)?(p[0-9]+)?$/ {
+        split($3,v,/[.p]/)
+        if (v[1] == 0) print "rs"
+        else if (v[1] > 1 || v[2] > 9 || (v[2] == 9 && v[3] >= 10)) print "modern"
+        else print "classic"
+    }
+    NR == 1 && $1 == "visudo-rs" && $2 ~ /^[0-9]+[.][0-9]+[.][0-9]+$/ { print "rs" }')
+case "$parser" in
+    modern) expect_a=accept expect_c=accept ;;
+    classic) expect_a=reject expect_c=accept ;;
+    rs) expect_a=skip expect_c=skip ;;
+    *) printf 'FAIL: unrecognized version of %s: %s\n' "$visudo" "$banner" >&2; exit 2 ;;
+esac
+kind=$(printf '%s\n' "$banner" | head -n 1)
 
 fail=0
 check() { # check NAME EXPECTATION FILE
     [ "$2" != skip ] || { echo "skip: $kind: variant $1 not checked"; return; }
-    if "$visudo" -c -f "$3" >/dev/null 2>&1; then got=accept; else got=reject; fi
+    if output=$("$visudo" -c -f "$3" 2>&1); then got=accept; else got=reject; fi
     if [ "$got" = "$2" ]; then
         echo "ok:   $kind: variant $1 is ${got}ed"
     else
         echo "FAIL: $kind: variant $1 is ${got}ed, expected ${2}ed"
+        [ -z "$output" ] || printf '%s\n' "$output" >&2
         fail=1
     fi
 }

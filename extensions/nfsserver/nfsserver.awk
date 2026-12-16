@@ -57,13 +57,6 @@ function collect_ops(proto,indices,    i,k,idx) {
     }
     if (proto == "v3") ops[proto,"readdirplus"] = counter("v3.readdirplus", $20)
 }
-# Mean payload per READ or WRITE operation in KiB: the byte rate divided
-# by the operation rate (NFSv3 and NFSv4) of the same interval. Without
-# operations there is no size, so an idle interval is unknown.
-function iosize(b,o) {
-    if (b == "U" || b == "" || o == "U" || o == "" || o+0 <= 0) return "U"
-    return b / o / 1024
-}
 function op(k,    p,v,total) {
     if (!("v3" in protocols) && !("v4" in protocols)) return "U"
     # OPEN and CLOSE exist only in v4. For shared operations, dropping
@@ -78,6 +71,20 @@ function op(k,    p,v,total) {
         total += v
     }
     return total+0
+}
+# Global bytes include NFSv2, even though the operation graphs cover
+# v3 and v4. Pair bytes and operations from the same two RPC snapshots.
+function iosize(k,b,    o) {
+    if (bytes != "yes" || b == "U" || b == "") return "U"
+    if (("v3." k in prev && !("v3" in protocols)) ||
+        ("v4." k in prev && !("v4" in protocols))) return "U"
+    o = ("v3" in protocols || "v4" in protocols) ? op(k) : 0
+    if (o == "U" || o == "" || !("v3" in protocols || "v4" in protocols || saw_v2)) return "U"
+    if (saw_v2) {
+        if (v2io[k] == "U" || v2io[k] == "") return "U"
+        o += v2io[k]
+    } else if (("v2." k) in prev) return "U"
+    return o > 0 ? b / o / 1024 : "U"
 }
 source == "previous" {
     if ($1 == "clock") { if ($3 == boot) dt = now - $2; next }
@@ -125,6 +132,14 @@ source == "rpc" {
     if ($1 == "rpc") { calls=counter("calls",$2); errors=counter("errors",$3); sawrpc=number($2) && number($3) }
     if ($1 == "fh") stale=counter("stale",$2)
     if ($1 == "io" && bytes == "yes") { rd=counter("bytes.read",$2); wr=counter("bytes.write",$3) }
+    # NFSv2 READ/WRITE are procedure numbers 6 and 8 (nfs2.h).
+    if ($1 == "proc2") {
+        saw_v2 = 1
+        if (NF >= 20) {
+            v2io["read"] = counter("v2.read",$9)
+            v2io["write"] = counter("v2.write",$11)
+        }
+    }
     if ($1 == "proc3" && NF >= 24) collect_ops("v3",v3)
     if ($1 == "proc4ops" && NF >= 41) collect_ops("v4",v4)
     next
@@ -242,7 +257,7 @@ END {
         gauge("read",rd == "U" || rd == "" ? "U" : rd/1048576)
         gauge("write",wr == "U" || wr == "" ? "U" : wr/1048576)
         section("nfsiosize")
-        gauge("read",iosize(rd,op("read"))); gauge("write",iosize(wr,op("write")))
+        gauge("read",iosize("read",rd)); gauge("write",iosize("write",wr))
     }
     if (("cache","num entries") in cache) {
         entries=cache["cache","num entries"]; maxent=cache["cache","max entries"]

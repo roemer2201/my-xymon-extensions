@@ -183,6 +183,34 @@ for kernel in 5.14.0-503.el9.x86_64:yes 6.12.0-55.el10.x86_64:yes 5.11.0:no 4.18
     ) || { echo "GLOBAL_BYTES=auto wrong for ${kernel%:*}" >&2; exit 1; }
 done
 
+# Byte counters also include NFSv2, whose operation counts are not
+# part of the v3/v4 operation graphs. They must be in the size denominator.
+(
+    MACHINE=mixed-nfs; export MACHINE
+    mixed_rpc() {
+        rpc "$1"
+        awk -v val="$1" 'BEGIN {
+            printf "proc2 18"
+            for (i = 0; i < 18; i++) printf " %d", (i == 6 || i == 8 ? val : 0)
+            print ""
+        }' >> "$p/net/rpc/nfsd"
+        prev="$tmp/nfsserver-$MACHINE/previous"
+        if [ -f "$prev" ]; then
+            awk 'NR==1 {$2-=60} {print}' "$prev" > "$tmp/mixed-aged" &&
+                mv "$tmp/mixed-aged" "$prev" || exit 1
+        fi
+    }
+    mixed_rpc 100; run
+    mixed_rpc 160; run
+    awk -v r="$(value nfsiosize read)" -v w="$(value nfsiosize write)" \
+        'BEGIN {exit !(r > .32 && r < .34 && w == 2)}' ||
+        { cat "$tmp/output"; exit 1; }
+    mixed_rpc 220
+    rpc 220
+    run
+    [ "$(value nfsiosize read)" = U ] || exit 1
+) || exit 1
+
 # Rocky 8: GLOBAL_BYTES=auto takes the 64-bit totals of nfsserver-sampler.sh.
 sstate="$tmp/nfsserver-nfstest/sampler"
 sampled() { # sampled TIME_CS READ WRITE [GEN] - its state; uptime 1 s later
@@ -209,7 +237,10 @@ has '^status nfstest.nfsserver green'
 has '^Byte counters: 32 bit, sampled every 1 s for 6 min, 0 ambiguous intervals \(last published sample 1 s ago\)$'
 bytes U U
 # 300 s later on the sampler's clock: 300 MiB read, 600 MiB written.
+age; rpc 280
 sampled 80000 314572800 629145600; rocky8; bytes 1 2
+[ "$(value nfsserver read)" != U ] && [ "$(value nfsserver read)" != 0 ] || exit 1
+[ "$(value nfsiosize read)" = U ] || { cat "$tmp/output"; exit 1; }
 # An ambiguous interval in between: no rate for this window, then again.
 sampled 110000 629145600 1258291200 1; rocky8; bytes U U
 sampled 140000 943718400 1887436800 1; rocky8; bytes 1 2
