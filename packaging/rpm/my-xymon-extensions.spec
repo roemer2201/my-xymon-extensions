@@ -292,8 +292,8 @@ To activate the "smart" extension:
     %{_docdir}/%{name}/smart/sudoers.example
     (every rule there ships commented out: uncomment ONE variant;
     A and B allow only the queries the extension makes; A needs
-    sudo 1.9.10 or later and is a syntax error on EL 8/9 - use B
-    there; install it with visudo -f, or mode 0440)
+    sudo 1.9.10 or later ("sudo -V"; EL 8 has 1.9.5p2) and is a
+    syntax error before - use B there; install it with visudo -f)
  2. Make sure clientlaunch.cfg loads the client drop-in directory
     (add this line once if it is missing):
       directory %{xymonhome}/etc/clientlaunch.d
@@ -507,9 +507,10 @@ exit 0
 %changelog
 * Wed Dec 16 2026 roemer2201 <r.oliver@web.de> - 0.39.2-1
 - smart: sudoers.example and the README said variant A (regular
-  expressions) matches nothing on sudo before 1.9.10. On EL 8/9 (sudo
-  1.9.5p2) it is a syntax error: the "," in its device type list
-  separates commands there. Variant A is now marked "not for EL 8/9",
+  expressions) matches nothing on sudo before 1.9.10. On EL 8 and
+  older EL 9 (sudo 1.9.5p2) it is a syntax error: the "," in its device
+  type list separates commands there; current Rocky Linux 9 ships sudo
+  1.9.17p2. Variant A is now marked "not before sudo 1.9.10",
   variant B recommends stable /dev/disk/by-id paths with matching device
   lines (needed anyway next to SAN LUNs or multipath devices), and the
   install notes name visudo -f and mode 0440.

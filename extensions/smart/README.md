@@ -394,12 +394,14 @@ mmc extcsd read DEV                        # eMMC
 - **A — regular expressions** (recommended where available, sudo
   1.9.10 or later: Ubuntu 24.04, EL 10, FreeBSD): allows only these
   calls, for every disk the scan finds and every `-d TYPE`. Other
-  options in a `device` line need an extra line. **Not on EL 8/9**
-  (sudo 1.9.5p2): there the `,` in the device type list separates two
-  commands, so visudo rejects the file, and sudo (1.9.4 and later)
-  drops that entry and prints the syntax error on every call.
+  options in a `device` line need an extra line. **Not before sudo
+  1.9.10** (EL 8 and older EL 9 minor releases: 1.9.5p2; current
+  Rocky Linux 9 ships 1.9.17p2, check `sudo -V`): there the `,` in the
+  device type list separates two commands, so visudo rejects the file,
+  and sudo (1.9.4 and later) drops that entry and prints the syntax
+  error on every call.
 - **B — exact arguments** (every sudo, including sudo < 1.9.10 on
-  Ubuntu 22.04 and EL 8/9, and sudo-rs, the default `sudo` of Ubuntu
+  Ubuntu 22.04, EL 8 and older EL 9, and sudo-rs, the default `sudo` of Ubuntu
   26.04): one line per disk, written as smart.sh calls it, plus the
   line for `--version` and `--scan` (the sudo probe needs it).
 - **C — the bare command**, which this file shipped up to 0.35.1: a

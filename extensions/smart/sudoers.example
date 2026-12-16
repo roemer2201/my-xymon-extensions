@@ -35,7 +35,7 @@
 #   "smartctl -i -H -A -s off /dev/sda". It restricts nothing; neither
 #   does "mmc extcsd read /dev/mmcblk*" restrict the device.
 # - Regular expressions (variant A) need sudo 1.9.10 or later. Older
-#   sudo (EL 8 and 9: 1.9.5p2) rejects variant A with a syntax error:
+#   sudo (EL 8, older EL 9: 1.9.5p2) rejects variant A with a syntax error:
 #   outside a regular expression "," separates two commands, and the
 #   device type list "[a-z0-9,+/]" contains one. visudo refuses the
 #   file; sudo 1.9.4 and later drops that entry and prints the error on
@@ -54,16 +54,17 @@
 #                         (sudo 1.9.17p2 is installed too, as sudo.ws;
 #                         A only after switching the alternative)
 #   EL 8                  sudo 1.9.5p2                    -> B
-#   EL 9                  sudo 1.9.5p2; CentOS Stream 9 moved to
-#                         1.9.17p2 in 2025-11             -> B, or A
-#                         once "sudo -V" says 1.9.10+
+#   EL 9                  sudo 1.9.17p2 in current Rocky Linux 9
+#                         (CI, 2026-12), 1.9.5p2 in older
+#                         minor releases                  -> A once
+#                         "sudo -V" says 1.9.10+, else B
 #   EL 10                 sudo 1.9.17p2                   -> A
 #   FreeBSD (ports/pkg)   sudo 1.9.17p2                   -> A
 
 # --- Variant A: regular expressions (sudo 1.9.10 or later) ----------
 # Only the calls smart.sh makes, for any disk the scan finds and any
 # smartctl device type ("-d sat", "-d megaraid,0", ...).
-# NOT for EL 8/9 (sudo 1.9.5p2): a syntax error there, see above.
+# NOT for sudo before 1.9.10 (EL 8, older EL 9): a syntax error there.
 
 # Linux:
 #xymon ALL=(root) NOPASSWD: /usr/sbin/smartctl ^--(version|scan)$

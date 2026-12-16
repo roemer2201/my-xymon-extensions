@@ -86,8 +86,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # EL 8 and 9 ship sudo 1.9.5p2, EL 10 1.9.17p2: the sudoers
-          # step below checks the smart rules against each.
+          # EL 8 ships sudo 1.9.5p2, EL 9 (since a minor release) and
+          # EL 10 1.9.17p2: the sudoers step below checks the smart rules
+          # against each.
           - name: Rocky Linux 8
             image: rockylinux:8
             artifact: rpm-package-el8

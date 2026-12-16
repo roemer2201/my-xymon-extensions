@@ -5,7 +5,7 @@
 #    arguments, C: bare command) with its rules uncommented.
 # 2. Read the sudo version from "visudo -V".
 # 3. Expect: classic sudo 1.9.10 or later accepts A, B and C; older
-#    classic sudo (EL 8/9: 1.9.5p2) accepts B and C and rejects A, whose
+#    classic sudo (EL 8: 1.9.5p2) accepts B and C and rejects A, whose
 #    "," separates commands there; any other visudo (sudo-rs) accepts B.
 # Usage: sudoers-check.sh [VISUDO]   (default: visudo)
 # Prints ok/FAIL lines; exits 1 if any expectation fails, 2 on misuse.
