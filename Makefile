@@ -9,7 +9,7 @@ all: test
 test: shellcheck unittest
 
 shellcheck:
-	shellcheck --shell=sh extensions/*/*.sh standalone/*.sh tests/run.sh tests/smart/fakesmartctl tests/smart/fakemmc tests/disk/fakedf tests/procs/fakeps tests/opkg/fakeopkg tests/dnf/fakednf tests/wifi/fakeiw tests/wifi/fakeubus tests/wifi/fakeiwinfo tests/lxc/fakelxc-ls tests/lxc/fakelxc-info tests/lxc/fakelxc-autostart tests/systemd/fakesystemctl tests/btrfs/fakebtrfs packaging/*/*.sh packaging/deb/postinst packaging/deb-server/postinst packaging/opkg/postinst packaging/opkg/preinst packaging/freebsd/post-install
+	shellcheck --shell=sh extensions/*/*.sh standalone/*.sh tests/run.sh tests/smart/fakesmartctl tests/smart/fakemmc tests/disk/fakedf tests/procs/fakeps tests/opkg/fakeopkg tests/dnf/fakednf tests/dnf/fakerpm tests/wifi/fakeiw tests/wifi/fakeubus tests/wifi/fakeiwinfo tests/lxc/fakelxc-ls tests/lxc/fakelxc-info tests/lxc/fakelxc-autostart tests/systemd/fakesystemctl tests/btrfs/fakebtrfs packaging/*/*.sh packaging/deb/postinst packaging/deb-server/postinst packaging/opkg/postinst packaging/opkg/preinst packaging/freebsd/post-install
 	shellcheck --shell=sh tests/review/run.sh
 	shellcheck --shell=sh tests/libvirt/fakevirsh tests/nfsserver/run.sh tests/nfsserver/sampler.sh tests/nfsserver/bin/* tests/smart/sudoers-check.sh
 	shellcheck --shell=sh tests/powerline/run.sh tests/powerline/bin/*

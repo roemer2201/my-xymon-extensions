@@ -505,6 +505,21 @@ done
 exit 0
 
 %changelog
+* Fri Dec 18 2026 roemer2201 <r.oliver@web.de> - 0.40.0-1
+- dnf: the graphed values travel at the end of the status, as
+  "name : value" lines in an HTML comment that NCV reads, instead of a
+  separate data message. New values: other updates, packages per
+  severity, reboot pending, enabled repositories and those with
+  problems, metadata age (freshest, oldest, limit), days since the last
+  package installation (rpm -qa, reused with dnf's answers; new
+  settings DNF_INSTALL_AGE and DNF_RPM_BIN), run time and reused
+  answers. A value that is not known is left out.
+- dnf server drop-ins: SPLITNCV_dnf (one dnf,<name>.rrd per value)
+  instead of NCV_dnf into one dnf.rrd, whose history is not carried
+  over. New graphs dnfcve, dnfrepo, dnfreboot, dnfage and dnfrun,
+  dnfupd stacked by severity, and a "dnf" graph on the trends page.
+  Install the server drop-ins before the new clients.
+
 * Wed Dec 16 2026 roemer2201 <r.oliver@web.de> - 0.39.2-1
 - smart: sudoers.example and the README said variant A (regular
   expressions) matches nothing on sudo before 1.9.10. On EL 8 and
