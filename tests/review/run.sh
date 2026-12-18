@@ -171,6 +171,11 @@ ok has '^status reviewhost\.smart clear '
 ok has 'No usable disk health measurements'
 
 # Data-only send failures must also propagate after a successful status.
+# Age the saved sample so the rate collector sends data on this run.
+LINK_STATE="${XYMONTMP}/if_link.${MACHINE}.state"
+awk -v t="$(( $(date +%s) - 300 ))" '$1 == "IF" { $3 = t; print }' \
+    "${LINK_STATE}" > "${LINK_STATE}.aged" || exit 1
+mv "${LINK_STATE}.aged" "${LINK_STATE}" || exit 1
 cat >"${TMP}/bin/data-fail" <<'EOF'
 #!/bin/sh
 case "${2}" in data\ *) exit 1 ;; esac

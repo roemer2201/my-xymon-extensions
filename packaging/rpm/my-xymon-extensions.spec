@@ -540,11 +540,12 @@ exit 0
   is unknown to the RRDs, so smart and the standalone hosts had gaps in
   every graph. Unchanged: the nfsserver-sampler's 1-minute restart
   check, opkg (6h) and claude (15m).
-- if_link and systemd graphs: the (total) divides the per-poll counts
-  by the 240 s poll interval (was 300 s); totals over periods before
-  this release read 25 % high.
-- opkg: OPKG_TIMEOUT defaults to 180 s (was 300 s), below the 4-minute
-  cron interval, which does not wait for a slow run.
+- if_link and systemd: normalize graph samples by the actual time
+  between polls. Keep existing GAUGE files on a five-minute reference
+  scale so a different task interval does not bias the graph total.
+- opkg: OPKG_TIMEOUT defaults to 180 s (was 300 s), leaving time for
+  the rest of the 4-minute cron batch. The standalone runner uses flock
+  to skip overlapping runs; the OpenWrt package depends on flock.
 - Upgrades keep task files that were edited locally (e.g. to remove
   DISABLED), so those keep their old interval: merge the .rpmnew /
   .dpkg-dist file. Installed crontabs of the standalone runner are not

@@ -35,23 +35,19 @@ Metric names are keyed by the sanitized interface name: `lan4` becomes
 
 | Name | Unit | Meaning |
 |------|------|---------|
-| `changes_<if>` | count per poll interval | link state transitions since the previous poll |
+| `changes_<if>` | changes per 5 min | link state transitions scaled by the actual time between samples |
 
 The value is a plain gauge computed by the extension from a state file
 (`$XYMONTMP/if_link.<host>.state`) between two runs — no background
 process, no COUNTER/DERIVE handling on the server. The first poll only
 primes the state file; values appear with the second poll.
 
-Because the metric is "changes since the previous poll", it is only
-comparable across time when the poll interval is constant — keep the
-shipped `INTERVAL 4m` (or the cron schedule `*/4` of the standalone
-runner): the `(total)` of the server graph divides by those 240 s.
-
-The extension always sends whole numbers, but the values **stored** in
-the RRD are fractional: RRDtool splits every value across two slots of
-its epoch-aligned 5-minute grid, and Xymon's default archives dilute a
-flap further over longer time ranges. The server setup deals with the
-second part — see
+The graph uses a rate so its totals do not depend on the task or
+cron schedule. The status text and alert thresholds still use the
+actual count since the previous poll. No graph sample is sent for an
+interval of zero seconds, a clock rollback, or more than 600 seconds.
+RRDtool aligns values to its five-minute grid and consolidates them
+over longer ranges; see
 [Fractional values in the graph](#fractional-values-in-the-graph).
 
 The cumulative counter, the current link state, speed/duplex and the

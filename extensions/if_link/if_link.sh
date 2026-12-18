@@ -13,7 +13,7 @@
 # polls are seen - comparing the current link state between polls
 # would silently miss them.
 #
-# Per interface the number of changes since the previous poll is
+# Per interface the change rate, expressed as changes per five minutes, is
 # delivered as "changes_<if>" in a separate "data" message
 # (split-NCV on the Xymon server, see server/README.md). The
 # cumulative counter and the current link state are shown in the
@@ -39,7 +39,7 @@
 # $XYMONHOME/etc/my-xymon-extensions/if_link.cfg (see the shipped if_link.cfg; the config
 # file wins over the environment).
 
-# Version: 1.0.1 (2026-10-18)
+# Version: 1.1.0 (2026-12-18)
 
 set -u
 
@@ -352,6 +352,7 @@ while IFS= read -r ifn <&3; do
 
     # --- changes since the previous poll ------------------------------
     delta=""
+    pts=""
     note=""
     if prev=$(state_get IF "$ifn"); then
         # shellcheck disable=SC2086  # word splitting is intended
@@ -401,7 +402,14 @@ while IFS= read -r ifn <&3; do
     fi
 
     # --- metric and status line ----------------------------------------
-    ncv "changes_$sif" "$delta"
+    if [ -n "${delta}" ] && is_uint "${pts}"; then
+        # Keep the existing GAUGE scale: a count over 300 s is unchanged.
+        # Normalize by the actual elapsed time, not the configured schedule.
+        # A nonpositive interval or one past the RRD heartbeat has no rate.
+        rate=$(LC_ALL=C awk -v n="${delta}" -v now="${NOW}" -v prev="${pts}" '
+            BEGIN { dt = now - prev; if (dt > 0 && dt <= 600) printf "%.6f", n * 300 / dt }')
+        ncv "changes_${sif}" "${rate}"
+    fi
 
     detail=""
     if [ "$link" = up ]; then

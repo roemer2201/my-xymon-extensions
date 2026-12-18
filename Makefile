@@ -23,6 +23,7 @@ unittest:
 
 # Optional real-RRD smoke test; collector runtime does not require Python.
 graphcheck:
+	python3 tests/check-event-graphs.py
 	python3 tests/powerline/check-graphs.py
 	python3 tests/nfsserver/check-graphs.py
 	python3 tests/nfsclient/check-graphs.py

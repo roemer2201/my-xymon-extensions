@@ -31,7 +31,7 @@
 #      with the previous poll's state file   -> restarts per poll,
 #      color held for SYSD_RESTART_HOLD seconds
 #   7. status message (worst color wins) plus a "data" message with
-#      the two graphed values "failed" and "restarts" (plain NCV on
+#      the two graphed values "failed" and the restart rate (plain NCV on
 #      the server, see server/README.md)
 #
 # Why NRestarts can be trusted between polls: systemd resets it on
@@ -56,7 +56,7 @@
 # one of ours that ends up exported must never change what systemctl
 # does.
 
-# Version: 1.0.1 (2026-10-18)
+# Version: 1.1.0 (2026-12-18)
 
 set -u
 
@@ -501,7 +501,7 @@ awk -v sf="$STATEFILE" -v have="$HAVESTATE" -v now="$NOW" \
             }
     }' "$WORKDIR/nrestarts" > "$WORKDIR/events"
 
-NRESTARTS=0        # restarts since the previous poll (graphed)
+NRESTARTS=0        # restarts since the previous poll, before normalization
 NRESTARTED=0       # services shown in the restart list
 : > "$WORKDIR/restarttxt"
 if [ "$RESTARTS_OK" != yes ]; then
@@ -586,10 +586,16 @@ SUMMARY="${SYSSTATE}, ${NFAILED} failed unit(s)"
 
 # Both values or none: plain NCV creates the RRD file with the datasets
 # of the FIRST message it sees, so a message with "failed" only would
-# leave the file without "restarts" for good. Restarts are only known
-# from the second poll on.
+# leave the file without "restarts" for good. Keep the existing GAUGE
+# scale by expressing the rate as restarts per 300 seconds. A nonpositive
+# interval or one past the RRD heartbeat cannot supply a restart rate.
 if [ "$RESTARTS_OK" = yes ] && [ "$HAVESTATE" = yes ]; then
-    printf 'failed : %s\nrestarts : %s\n' "$NFAILED" "$NRESTARTS" > "$DATA"
+    LC_ALL=C awk -v failed="${NFAILED}" -v n="${NRESTARTS}" -v now="${NOW}" -v prev="${PREV_TS}" '
+        BEGIN {
+            dt = now - prev
+            if (dt > 0 && dt <= 600)
+                printf "failed : %s\nrestarts : %.6f\n", failed, n * 300 / dt
+        }' > "${DATA}"
 fi
 
 send_report "$WORST" "$STATUS" "$DATA"
