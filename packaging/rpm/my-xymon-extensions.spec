@@ -505,6 +505,11 @@ done
 exit 0
 
 %changelog
+* Fri Dec 18 2026 roemer2201 <r.oliver@web.de> - 0.40.1-1
+- nfsserver: keep byte throughput available when the sampler's READ/WRITE
+  counters are incomplete or unexpectedly wide. Restart only the I/O
+  size baseline when operation statistics disappear, change or recover.
+
 * Fri Dec 18 2026 roemer2201 <r.oliver@web.de> - 0.40.0-1
 - dnf: the graphed values travel at the end of the status, as
   "name : value" lines in an HTML comment that NCV reads, instead of a

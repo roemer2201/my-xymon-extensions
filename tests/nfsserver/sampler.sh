@@ -57,7 +57,7 @@ nfsd() {
         if (v2 != "nov2") {
             printf "proc2 18"; for (i = 0; i < 18; i++) printf " %s", (i == 6 ? r : i == 8 ? w : 0); print ""
         }
-        printf "proc3 22"; for (i = 0; i < 22; i++) printf " %s", (i == 6 ? r : i == 7 ? w : 0); print ""
+        printf "proc3 22"; for (i = 0; i < (v2 == "shortv3" ? 9 : 22); i++) printf " %s", (i == 6 ? r : i == 7 ? w : 0); print ""
         printf "proc4ops 76"; for (i = 0; i < 76; i++) printf " %s", (i == 25 ? r : i == 38 ? w : 0); print ""
     }'
 }
@@ -119,10 +119,20 @@ expect rops 1188; expect wops 90
 scenario '100000 0 0 1 10 10 nov2' '100100 1 1 2 20 30 nov2'
 run 2 || fail 'exit status'
 expect rops 20; expect wops 40
-# The lines of a loaded module do not change; if they do, start over.
-scenario '100000 0 0 1 10 10' '100100 1 1 2 20 20 nov2'
+# A changed set starts a new operation window without dropping bytes.
+scenario '100000 0 0 1 10 10' '100100 1234 5678 2 20 20 nov2'
 run 2 || fail 'exit status'
-expect epoch 100100; expect rops 0; logs 'nfsd operation counters changed'
+expect epoch 100000; expect opstart 100100; expect rops 0; expect read 1234
+
+# Truncated and unrecognized operation counters leave byte totals intact.
+# The same operation totals must not be used across a missed sample,
+# even when only the last snapshot is published.
+scenario '100000 0 0 1 10 10' '100100 1024 2048 2 20 20 shortv3'
+run 2 || fail 'truncated operation row'
+expect read 1024; expect write 2048; expect rops ''
+scenario '100000 0 0 1 10 10' '100100 1024 2048 2 4294967296 20' '100200 2048 4096 3 30 30'
+run 3 NFSSERVER_SAMPLER_SAVE=2 || fail 'unexpected operation counter width'
+expect read 2048; expect write 4096; expect opstart 100200; expect rops 0
 
 # 1.5 s between two samples at 25 Gbit/s: one more wrap would have fitted.
 scenario '100000 0 0 1' '100150 100 100 2'

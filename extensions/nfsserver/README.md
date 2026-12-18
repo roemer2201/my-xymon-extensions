@@ -118,8 +118,11 @@ same nfsserver.cfg and needs no other rights than nfsserver.sh.
   and v4 between two /proc/uptime timestamps (1/100 s), then adds the
   32-bit increments to 64-bit totals (rops and wops for the operations,
   each counter wrapping on its own). The two timestamps bound the
-  interval even if a read or the process is delayed. If the set of
-  per-version lines in /proc/net/rpc/nfsd changes, the totals start over.
+  interval even if a read or the process is delayed. An incomplete
+  operation row or a change in the available protocol counters starts
+  a new operation baseline. Byte throughput continues, but I/O size
+  stays unknown until two published samples share the new baseline.
+  Restart the Xymon client after upgrading to apply sampler changes.
 * An interval is ambiguous when one more wrap would have fitted into it at
   SAMPLER_MAX_GBIT (default 25, per direction, the sum of all links that
   carry NFS), or when it counted faster than that plus 10 %. Such an

@@ -269,6 +269,16 @@ sampled 260000 314572800 943718400 2 300 1500; rocky8
 if [ "$(value nfsiosize read)" != U ] || [ "$(value nfsiosize write)" != 1024 ]; then
     cat "$tmp/output"; exit 1
 fi
+# An unpublished break in the operation series must not contaminate the
+# next I/O size. The byte series is still continuous.
+sampled 290000 629145600 1258291200 2 10 10
+printf 'opstart 275000\n' >> "$sstate"
+rocky8; bytes 1 1
+[ "$(value nfsiosize read)" = U ] || exit 1
+sampled 320000 943718400 1572864000 2 310 610
+printf 'opstart 275000\n' >> "$sstate"
+rocky8; bytes 1 1
+[ "$(value nfsiosize read)" = 1024 ] && [ "$(value nfsiosize write)" = 512 ] || exit 1
 # A sampler that stopped updating.
 sampled 140000 943718400 1887436800 1
 printf '2000.00 1.00\n' > "$p/uptime"
