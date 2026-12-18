@@ -20,7 +20,7 @@
 # (see the shipped opkg.cfg; the config file wins over the
 # environment).
 
-# Version: 1.0.1 (2026-10-18)
+# Version: 1.0.2 (2026-12-18)
 
 set -u
 
@@ -50,7 +50,7 @@ OPKG_MAXAGE="${OPKG_MAXAGE:-24}"    # hours before lists count as stale
 OPKG_CRITICAL="${OPKG_CRITICAL:-dropbear* *openssl* *ssl* *tls* wpad* hostapd* dnsmasq* firewall* odhcpd* uhttpd* busybox* wireguard* curl* libcurl* wget*}"
 OPKG_CONF="${OPKG_CONF:-/etc/opkg.conf}"
 OPKG_LISTSDIR="${OPKG_LISTSDIR:-}"  # empty: lists_dir from OPKG_CONF
-OPKG_TIMEOUT="${OPKG_TIMEOUT:-300}" # seconds for "opkg update", 0 = off
+OPKG_TIMEOUT="${OPKG_TIMEOUT:-180}" # seconds for "opkg update", 0 = off
 
 # Own subdirectory since 0.20.0 ($XYMONHOME/etc is shared with the
 # Xymon server and hobbit-plugins); the old place is the fallback.
@@ -68,7 +68,7 @@ COLUMN="$OPKG_COLUMN"
 # Non-numeric values would blow up the arithmetic below; fall back to
 # the built-in defaults instead.
 case "$OPKG_MAXAGE" in ''|*[!0-9]*) OPKG_MAXAGE=24 ;; esac
-case "$OPKG_TIMEOUT" in ''|*[!0-9]*) OPKG_TIMEOUT=300 ;; esac
+case "$OPKG_TIMEOUT" in ''|*[!0-9]*) OPKG_TIMEOUT=180 ;; esac
 
 # ----------------------------------------------------------------------
 # Helpers

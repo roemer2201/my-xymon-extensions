@@ -96,7 +96,7 @@ scp standalone/standalone.cfg root@router:/etc/xymon-standalone/
    `crontab.example`):
 
    ```
-   */10 * * * * /usr/lib/xymon-standalone/xymon-run.sh all
+   */4 * * * * /usr/lib/xymon-standalone/xymon-run.sh all
    ```
 
    then `/etc/init.d/cron restart`. Keep the interval below 30

@@ -81,9 +81,9 @@ ships them as ready-made drop-in files under
 | `server/xymonserver.d/<name>.cfg` | `xymonserver.d/` | `TEST2RRD`, `NCV_*`/`SPLITNCV_*`, `GRAPHS*` |
 | `server/graphs.d/<name>.cfg` | `graphs.d/` | the `[graphname]` graph definitions |
 | `server/rrddefinitions.d/<name>.cfg` | `rrddefinitions.d/` | RRA archive layout (only `if_link` and `systemd` so far) |
-| `server/tasks.d/powerline.cfg` | `tasks.d/` | Server-only Powerline task, every 5 minutes; separate configuration in `my-xymon-extensions-server/` |
-| `server/tasks.d/fritz-wifi.cfg` | `tasks.d/` | Server-only fritz-wifi task, every 5 minutes; same separate configuration directory |
-| `server/tasks.d/fritzbox.cfg` | `tasks.d/` | Server-only fritzbox task, every 5 minutes; same separate configuration directory |
+| `server/tasks.d/powerline.cfg` | `tasks.d/` | Server-only Powerline task, every 4 minutes; separate configuration in `my-xymon-extensions-server/` |
+| `server/tasks.d/fritz-wifi.cfg` | `tasks.d/` | Server-only fritz-wifi task, every 4 minutes; same separate configuration directory |
+| `server/tasks.d/fritzbox.cfg` | `tasks.d/` | Server-only fritzbox task, every 4 minutes; same separate configuration directory |
 
 These directories are shared with other packages. Debian's
 `hobbit-plugins` ships a `temp.cfg` in `graphs.d`, `xymonserver.d`
@@ -314,7 +314,7 @@ through. Set `XYMONEXT_ENABLE="no"` in `xymonext.cfg` (or in
        ENVFILE $XYMONHOME/etc/xymonclient.cfg
        CMD $XYMONHOME/ext/myextension.sh
        LOGFILE $XYMONHOME/logs/myextension.log
-       INTERVAL 5m
+       INTERVAL 4m
    ```
 
    On a Xymon server built from the sources, the server's `tasks.cfg`

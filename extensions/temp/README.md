@@ -144,7 +144,7 @@ standalone runner (see [standalone/README.md](../../standalone/README.md)),
 scheduled by cron:
 
 ```
-*/5 * * * * /usr/lib/xymon-standalone/xymon-run.sh all
+*/4 * * * * /usr/lib/xymon-standalone/xymon-run.sh all
 ```
 
 Dry run on the router: `/usr/lib/xymon-standalone/xymon-run.sh -n temp`

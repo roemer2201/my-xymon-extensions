@@ -505,6 +505,25 @@ done
 exit 0
 
 %changelog
+* Fri Dec 18 2026 roemer2201 <r.oliver@web.de> - 0.41.0-1
+- All tasks run every 4 minutes: the client snippets (smart was 10m,
+  opkg 6h, claude 15m, the rest 5m), the server tasks of fritzbox,
+  fritz-wifi and powerline (MAXTIME stays 4m; xymonlaunch never starts
+  a run while the previous one is running) and the cron examples of
+  the standalone runner (*/4, was */10). A value that comes more than
+  600 s after the previous one is unknown to the RRDs, so smart and
+  the standalone hosts had gaps in every graph. The nfsserver-sampler
+  keeps its 1-minute restart check.
+- if_link and systemd graphs: the (total) divides the per-poll counts
+  by the 240 s poll interval (was 300 s); totals over periods before
+  this release read 25 % high.
+- opkg: OPKG_TIMEOUT defaults to 180 s (was 300 s), below the 4-minute
+  cron interval, which does not wait for a slow run.
+- Upgrades keep task files that were edited locally (e.g. to remove
+  DISABLED), so those keep their old interval: merge the .rpmnew /
+  .dpkg-dist file. Installed crontabs of the standalone runner are not
+  changed either.
+
 * Fri Dec 18 2026 roemer2201 <r.oliver@web.de> - 0.40.1-1
 - nfsserver: keep byte throughput available when the sampler's READ/WRITE
   counters are incomplete or unexpectedly wide. Restart only the I/O

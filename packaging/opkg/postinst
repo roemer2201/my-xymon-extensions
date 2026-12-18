@@ -37,7 +37,7 @@ my-xymon-extensions: to activate the standalone Xymon reporting:
  1. Set the Xymon server: edit /etc/xymon-standalone/standalone.cfg
     (XYMSRV); the TESTS line there selects which extensions run.
  2. Schedule the checks, e.g. append to /etc/crontabs/root:
-      */10 * * * * /usr/lib/xymon-standalone/xymon-run.sh all
+      */4 * * * * /usr/lib/xymon-standalone/xymon-run.sh all
     and restart cron: /etc/init.d/cron restart
  3. Add this host to hosts.cfg on the Xymon server.
  Per-extension settings live in

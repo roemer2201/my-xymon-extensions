@@ -25,5 +25,5 @@ counter in both polls is left out of the sum: libvirt reports only the
 name and path of a disk it has no statistics for, such as a vhost-user
 disk. A guest with `block.count=0`, or without any disk counters, has no
 disk metrics. The first poll supplies the baseline for rates. Keep the
-default five-minute interval. Rate calculations require two samples
+default four-minute interval. Rate calculations require two samples
 less than ten minutes apart.

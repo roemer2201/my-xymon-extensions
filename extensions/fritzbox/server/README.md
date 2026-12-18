@@ -72,7 +72,9 @@ extensions; see [Migration](#migration-from-the-fritzdsl-and-fritzwan-client-ext
    A dry run saves no state, so the first real run is a baseline again.
 5. **Enable**: `FRITZBOX_ENABLED=1` in
    `/etc/xymon/my-xymon-extensions-server/fritzbox.cfg`. The task
-   (`/etc/xymon/tasks.d/fritzbox.cfg`) runs every 5 minutes. The graphs
+   (`/etc/xymon/tasks.d/fritzbox.cfg`) runs every 4 minutes (MAXTIME 4m
+   as well: xymonlaunch starts the next run only when the previous one
+   has ended). The graphs
    need a Xymon server restart once (the drop-ins in `xymonserver.d` and
    `graphs.d` are read at start).
 
@@ -101,7 +103,7 @@ jitter settings are decimal, including values with leading zeroes.
 Several failing requests in one poll can therefore leave the last
 columns yellow ("run time budget exhausted") instead. Each run starts
 after a random pause of 0 to FRITZBOX_START_JITTER (10) seconds (not
-in a dry run), so fritzbox and fritz-wifi, which share the 5-minute
+in a dry run), so fritzbox and fritz-wifi, which share the 4-minute
 schedule, rarely ask the box at the same moment. A service the box does not offer
 makes its column clear (e.g. fritzdsl on a cable box). Every setting
 named `..._COLOR` accepts green, yellow or red; green turns the finding

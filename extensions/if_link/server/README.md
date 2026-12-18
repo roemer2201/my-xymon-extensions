@@ -169,11 +169,17 @@ height in every time range. They do not make the per-slot values whole
 numbers — 1.33 stays 1.33 — which is why the graph also prints
 `(total)`: the per-poll counts integrated back into an event count over
 the shown window. That figure is resolution independent and came out
-exactly 3 for the 3 changes in the test series. It is exact as long as
-the poll interval equals the RRD step of 300 s; with an interval that
-varies from poll to poll the gauge holds its level for the wrong length
-of time and the total drifts (2.84 instead of 3 in a run with ±40 s of
-jitter).
+exactly 3 for the 3 changes in the test series (5-minute polls, with
+the divisor 300 that matched them then). RRDtool holds each value for
+the time since the previous poll, so the graph divides by the poll
+interval of the shipped task, 240 s (`INTERVAL 4m`, cron `*/4` for the
+standalone runner) - 7 changes in a 20-hour series of 4-minute polls
+came out as 7.01 with it, and as 5.61 with 300. The total is exact as
+long as the polls keep that interval; with an interval that varies
+from poll to poll the gauge holds its level for the wrong length of
+time and the total drifts (2.84 instead of 3 in a run with ±40 s of
+jitter). For periods before 0.41.0, when the task ran every 5 minutes,
+the total reads 25 % high.
 
 `ABSOLUTE` as the dataset type would fix that last inaccuracy — it is
 the RRDtool type meant for "count since last read" — but it stores a

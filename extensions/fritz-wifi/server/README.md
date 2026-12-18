@@ -116,7 +116,7 @@ syslog; only when every attempt fails is the device unreachable. Answers
 of the device (a refused login, a UPnP error) are never retried. Each
 run starts after a random pause of 0 to FRITZ_WIFI_START_JITTER (10)
 seconds (not in a dry run), so fritz-wifi and fritzbox, which share the
-5-minute schedule, rarely ask a device at the same moment. The budget
+4-minute schedule, rarely ask a device at the same moment. The budget
 is checked again after each retry pause, so a late wake-up cannot start
 a request whose reserved time has expired. Success notes require an
 HTTP 200 response; refused logins and other HTTP/SOAP errors keep their
@@ -198,8 +198,9 @@ and restarts nothing.
    Add `--debug` for the raw TR-064 responses (session IDs masked,
    credentials never printed), `--host NAME` to poll one device.
 
-4. Set `FRITZ_WIFI_ENABLED=1` in the config. The task runs every 5
-   minutes (MAXTIME 4m, status lifetime 15 minutes). Each request
+4. Set `FRITZ_WIFI_ENABLED=1` in the config. The task runs every 4
+   minutes (MAXTIME 4m as well: xymonlaunch starts the next run only
+   when the previous one has ended; status lifetime 15 minutes). Each request
    defaults to a 3-second timeout; `FRITZ_WIFI_RUN_BUDGET=180` stops
    further network requests after three minutes and reserves time to
    send status messages for the remaining hosts. Keep the budget below

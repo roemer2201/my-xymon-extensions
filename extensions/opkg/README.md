@@ -66,7 +66,7 @@ value set there wins over the environment). See the shipped
 | `OPKG_CRITICAL` | see opkg.cfg | glob patterns that turn an update red |
 | `OPKG_CONF` | `/etc/opkg.conf` | parsed for `lists_dir` |
 | `OPKG_LISTSDIR` | (auto) | package lists directory override |
-| `OPKG_TIMEOUT` | `300` | seconds for `opkg update` (needs `timeout(1)`); `0` = off |
+| `OPKG_TIMEOUT` | `180` | seconds for `opkg update` (needs `timeout(1)`), below the 4-minute runner interval; `0` = off |
 
 ## Graphing (Xymon server setup)
 
@@ -93,11 +93,11 @@ Runs through the standalone runner (see
 directory):
 
 ```
-*/10 * * * * /usr/lib/xymon-standalone/xymon-run.sh all
+*/4 * * * * /usr/lib/xymon-standalone/xymon-run.sh all
 ```
 
 The extension itself is cheap; `opkg update` only actually runs when
-the lists are missing or older than `OPKG_MAXAGE` hours, so a 10-minute
+the lists are missing or older than `OPKG_MAXAGE` hours, so a 4-minute
 runner interval does not hammer the package feeds.
 
 Dry run on the router: `/usr/lib/xymon-standalone/xymon-run.sh -n opkg`

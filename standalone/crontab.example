@@ -7,8 +7,10 @@
 # columns turn purple (stale) on the Xymon server.
 
 # Run the extensions selected by TESTS in standalone.cfg (all
-# installed ones if TESTS is unset) every 10 minutes:
-*/10 * * * * /usr/lib/xymon-standalone/xymon-run.sh all
+# installed ones if TESTS is unset) every 4 minutes. Xymon's RRD files
+# take a value as unknown when it comes more than 10 minutes after the
+# previous one, so a longer interval leaves gaps in the graphs:
+*/4 * * * * /usr/lib/xymon-standalone/xymon-run.sh all
 
 # Or schedule extensions individually:
-#*/5 * * * * /usr/lib/xymon-standalone/xymon-run.sh smart
+#*/4 * * * * /usr/lib/xymon-standalone/xymon-run.sh smart

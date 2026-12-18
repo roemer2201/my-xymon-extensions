@@ -44,7 +44,8 @@ primes the state file; values appear with the second poll.
 
 Because the metric is "changes since the previous poll", it is only
 comparable across time when the poll interval is constant — keep the
-`INTERVAL` (or the cron schedule of the standalone runner) stable.
+shipped `INTERVAL 4m` (or the cron schedule `*/4` of the standalone
+runner): the `(total)` of the server graph divides by those 240 s.
 
 The extension always sends whole numbers, but the values **stored** in
 the RRD are fractional: RRDtool splits every value across two slots of

@@ -4,7 +4,7 @@ Install the server package or copy graphs.d/nfsserver.cfg and
 xymonserver.d/nfsserver.cfg into the corresponding drop-in directories
 loaded by the Xymon server, as described in the repository README.
 Reload the server configuration. Check the nfsserver status page and the
-host RRD directory after two five-minute polls. The collector uses native
+host RRD directory after two four-minute polls. The collector uses native
 trends messages with explicit unknowns. The status page links six
 graphs: operations, payload throughput (`nfsbytes`), mean I/O size
 (`nfsiosize`), metadata, RPC calls and errors. Xymon 4.3.30 creates

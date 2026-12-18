@@ -349,7 +349,7 @@ now_s() {
 poll_deadline=$(($(date +%s) + FRITZBOX_RUN_BUDGET))
 hold_seconds=$((FRITZBOX_HOLD_MINUTES * 60))
 
-# Start jitter: fritzbox.sh and fritz-wifi.sh start on the same 5-minute
+# Start jitter: fritzbox.sh and fritz-wifi.sh start on the same 4-minute
 # schedule and ask the same box; a random pause of 0..START_JITTER
 # seconds spreads their TR-064 sessions. It counts against the run
 # budget. /dev/urandom, not awk's srand(): two runs started in the same

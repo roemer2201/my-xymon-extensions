@@ -6062,6 +6062,37 @@ expect "$(grep -c '^[[:space:]]*DISABLED$' "${nfssnippet}")" '^2$' 'nfsserver: b
 # shellcheck disable=SC2016 # the literal $XYMONCLIENTHOME of the snippet
 expect "${nfssampler}" '^[[:space:]]+CMD \$XYMONCLIENTHOME/ext/nfsserver-sampler\.sh$' 'nfsserver: the sampler task runs the sampler directly'
 expect_not "${nfssampler}" 'MAXTIME|xymonext' 'nfsserver: no MAXTIME and no wrapper for the long-running sampler'
+# Xymon's RRDs store a value as unknown when it comes more than 600 s
+# after the previous one, and xymonlaunch starts a task up to 5 s after
+# its interval: every task runs every 4 minutes, commented-out ones and
+# the cron examples of the standalone runner included. The sampler's
+# INTERVAL only restarts the long-running process. The (total) of the
+# if_link and systemd graphs divides the per-poll counts by those 240 s.
+iv_bad=""
+for snip in "$REPO"/packaging/common/clientlaunch.d/*.cfg "$REPO"/extensions/*/server/tasks.d/*.cfg; do
+    iv_bad="$iv_bad$(awk -v f="${snip#"$REPO"/}" '/^#?\[/ { s = $0 }
+        /^#?[ \t]+INTERVAL / && s !~ /nfsserver-sampler/ && $NF != "4m" { printf " %s:%s", f, $NF }' "$snip")"
+done
+if [ -z "$iv_bad" ] && [ "$(grep -c '^[[:space:]]*INTERVAL 1m$' "$REPO/packaging/common/clientlaunch.d/nfsserver.cfg")" = 1 ]; then
+    echo "ok:   every task runs every 4 minutes (the sampler keeps its 1-minute restart check)"
+else
+    echo "FAIL: task intervals other than 4m:$iv_bad"; FAIL=1
+fi
+cron_bad=$(grep -rhn '^[#[:space:]]*\*/[0-9]* \* \* \* \*' "$REPO/standalone" "$REPO/extensions" "$REPO/packaging/opkg/postinst" |
+    grep -v '\*/4 \* \* \* \*' || true)
+if [ -z "$cron_bad" ]; then
+    echo "ok:   every cron example of the standalone runner runs every 4 minutes"
+else
+    echo "FAIL: cron examples with another interval: $cron_bad"; FAIL=1
+fi
+for g in if_link/server/graphs.d/if_link.cfg systemd/server/graphs.d/systemd.cfg; do
+    if grep -q '^[[:space:]]*CDEF:[^=]*=[^,]*,240,/$' "$REPO/extensions/$g" &&
+       ! grep -q ',300,/' "$REPO/extensions/$g"; then
+        echo "ok:   $g divides by the 240 s poll interval"
+    else
+        echo "FAIL: $g does not divide by the 240 s poll interval"; FAIL=1
+    fi
+done
 if [ -x "${PKGSTAGE}/ext/nfsserver-sampler.sh" ]; then
     echo "ok:   nfsserver: the sampler is installed executable"
 else

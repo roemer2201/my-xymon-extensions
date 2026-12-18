@@ -85,8 +85,11 @@ One graph, `[systemd]`, with two lines drawn from the MAX archives:
 - **Failed units** — with current and maximum value.
 - **Restarts per poll** — with its peak and the exact number of
   restarts in the shown window as `(total)`, integrated from the
-  AVERAGE archive. That figure is exact as long as the poll interval
-  equals the RRD step of 300 s, i.e. keep the task at `INTERVAL 5m`.
+  AVERAGE archive. The graph divides by the poll interval of the
+  shipped task, 240 s (`INTERVAL 4m`), so the figure is exact as long
+  as the task keeps that interval; change the divisor in
+  `graphs.d/systemd.cfg` together with it. For periods before 0.41.0,
+  when the task ran every 5 minutes, the total reads 25 % high.
 
 Without MAX archives rrdtool silently falls back to AVERAGE, so the
 graph renders either way.

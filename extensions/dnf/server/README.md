@@ -91,7 +91,7 @@ ls $XYMONVAR/rrd/<host>/dnf,*
 ```
 
 The graphs need a value at least every 10 minutes (Xymon's RRD
-heartbeat is 600 seconds); the client task therefore runs every 5
+heartbeat is 600 seconds); the client task therefore runs every 4
 minutes by default.
 
 ## Upgrading from 0.39 or older
