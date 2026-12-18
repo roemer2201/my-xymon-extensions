@@ -151,12 +151,14 @@ From the second poll on, a separate `data` message carries:
 | Name | Meaning |
 |---|---|
 | `failed` | failed units right now (`SYSD_IGNORE` matches excluded) |
-| `restarts` | automatic service restarts since the previous poll (`SYSD_RESTART_IGNORE` matches excluded) |
+| `restarts` | automatic service restart rate per five minutes, calculated from the actual interval (`SYSD_RESTART_IGNORE` matches excluded) |
 
 Both values are always sent together or not at all: plain NCV creates
 the RRD file with the datasets of the first message it receives
 (`xymond/rrd/do_ncv.c`), so a first message without `restarts` would
-leave the file without that dataset for good.
+leave the file without that dataset for good. A poll with no usable
+interval (zero seconds, a clock rollback, or more than 600 seconds)
+omits both graph values; the status still reports the observed restarts.
 
 Server-side setup (TEST2RRD, NCV definition, graph and MAX archives):
 see [server/README.md](server/README.md).

@@ -207,7 +207,7 @@ See the shipped [dnf.cfg](dnf.cfg).
 
 ## Poll interval and cost
 
-The task runs every 4 minutes, like all tasks of this repository.
+The task runs every 4 minutes by default.
 That is what the graphs need: Xymon's RRD files take a value as
 unknown when it comes more than 10 minutes after the previous one, so
 a longer interval leaves gaps.

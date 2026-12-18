@@ -1,6 +1,6 @@
 Package: my-xymon-extensions
 Version: @VERSION@-1
-Depends: smartmontools, mmc-utils
+Depends: smartmontools, mmc-utils, flock
 Section: net
 Priority: optional
 Architecture: all
