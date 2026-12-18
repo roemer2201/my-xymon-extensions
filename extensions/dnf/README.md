@@ -245,9 +245,9 @@ the report - colors, metadata age, overview, graph values - is built
 anew every time. The newest installation time from the rpm database
 is saved with the answers: it can only change with that database,
 which `DNF_REUSE_WATCH` covers, so `rpm -qa` runs only when dnf is
-asked, and before dnf: whatever a read-only query might touch below
-`/var/lib/rpm` is then older than the saved answers. A reused run says so at the end of the status. The
-answers are kept in `$XYMONTMP/dnf-reuse.<column>` only when the
+asked. Changes since the beginning of either query invalidate the
+cache, except timestamps on SQLite shared-memory files (`*-shm`).
+A reused run says so at the end of the status. The answers are kept in `$XYMONTMP/dnf-reuse.<column>` only when the
 directory belongs to the running user and is not group- or world-writable.
 A manual run in shared `/tmp` always queries dnf. Only a successful
 query replaces the saved answers, by atomic rename. Set
@@ -308,8 +308,10 @@ runtime : 8
 | `installage` | days since the last package installation (`rpm -qa`, signing keys excluded) |
 | `reused`, `runtime` | 1 if dnf's answers were reused; seconds the run took |
 
-A value that is not known is left out, so its graph shows a gap
-instead of a wrong number. The update counts need a complete update
+A value that is not known is left out rather than reported as zero.
+NCV does not write an explicit unknown sample; RRDtool can bridge
+an omitted poll when the next valid update arrives within the
+600-second heartbeat. The update counts need a complete update
 status: they are missing while a dnf command fails or an enabled
 repository has no cached primary metadata (a reboot dnf did report is
 still sent). The repository values, the installation age and the run

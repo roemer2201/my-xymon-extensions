@@ -2283,6 +2283,17 @@ touch -t 209912312359 "$RW/w2/updated.repo"
 dnf_reuse_run DNF_REUSE_WATCH="$RW/w2" > /dev/null
 dnf_expect_asked yes "reuse: a change below DNF_REUSE_WATCH asks dnf again"
 
+# Commit an RPM database change while the installation-time query is
+# still running. Timestamping the cache after rpm would hide the change.
+mkdir -p "$RW/during-rpm"
+rpmdb="$RW/during-rpm/rpmdb.sqlite"
+touch "$rpmdb"
+dnf_reuse_run DNF_REUSE_WATCH="$RW/during-rpm" FAKERPM_CHANGE="$rpmdb" FAKERPM_DAYS=40 > /dev/null
+dnf_expect_asked yes "reuse: the initial RPM snapshot asks dnf"
+out=$(dnf_reuse_run DNF_REUSE_WATCH="$RW/during-rpm" FAKERPM_DAYS=3)
+dnf_expect_asked yes "reuse: a change during the RPM query invalidates its saved answer"
+expect "$out" '^installage : 3\.00$' "reuse: the fresh RPM query replaces the cached installation time"
+
 touch -t 200001010000 "$TMP/dnf-reuse.dnf"
 dnf_reuse_run > /dev/null
 dnf_expect_asked yes "reuse: answers older than DNF_REUSE minutes are not reused"

@@ -67,7 +67,7 @@
 # $XYMONHOME/etc/my-xymon-extensions/dnf.cfg (see the shipped dnf.cfg;
 # the config file wins over the environment).
 
-# Version: 1.2.0 (2026-12-18)
+# Version: 1.2.1 (2026-12-18)
 
 set -u
 
@@ -225,9 +225,10 @@ metric() {
 
 # metrics_block -- the graphed values as "name : value" lines inside an
 # HTML comment: invisible on the status page, but read by xymond_rrd's
-# NCV parser (xymond/rrd/do_ncv.c), which "<!-- ncv_end -->" then stops.
-# The server stores each name in its own RRD file (SPLITNCV_dnf), so a
-# value that is not known is left out - the graph gets a gap, not a 0.
+# NCV parser (xymond/rrd/do_ncv.c); "<!-- ncv_end -->" stops parsing.
+# The server stores each name in its own RRD file (SPLITNCV_dnf).
+# Unknowns are not sent as zero. A missing update makes a graph gap
+# only when the interval between known values exceeds the heartbeat.
 metrics_block() {
     mb_now=$(date +%s)
     mb_run=$((mb_now - START))
@@ -633,12 +634,12 @@ if reuse_load; then
     M_REUSED=1
 else
     M_REUSED=0
-    # rpm first: whatever a read-only query might touch below
-    # DNF_REUSE_WATCH is then older than the saved answers.
+    # Both queries belong to the same cache entry. A package change
+    # after rpm starts must invalidate its install time, even if it
+    # happened before check-update. reuse_load ignores SQLite *-shm
+    # writes from read-only RPM queries.
+    if ! : > "${WORKDIR}/query-start"; then DNF_REUSE=0; fi
     query_install_time
-    # Use the beginning of the query as the reference: an rpm transaction
-    # before the last updateinfo call must invalidate this batch too.
-    : > "${WORKDIR}/query-start"
     run_dnf check -q check-update
     CHECK_RC=$?
     case "${CHECK_RC}" in

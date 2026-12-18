@@ -11,6 +11,7 @@
 #   FAKERPM_DAYS  age of the newest package installation in days
 #   FAKERPM_RC    exit code (default 0); non-zero prints nothing
 #   FAKERPM_LOG   append each command line to this file
+#   FAKERPM_CHANGE  touch this RPM database file during the query
 set -u
 
 if [ -n "${FAKERPM_LOG:-}" ]; then
@@ -35,4 +36,9 @@ printf 'bash %s\n' "$((newest - 86400 * 30))"
 printf 'gpg-pubkey %s\n' "$now"
 printf 'kernel-core %s\n' "$newest"
 printf 'glibc %s\n' "$((newest - 3600))"
+# Leave at least one full second on either side of the change, for
+# find implementations that compare timestamps at second resolution.
+if [ -n "${FAKERPM_CHANGE:-}" ]; then
+    sleep 1 && touch "$FAKERPM_CHANGE" && sleep 1 || exit 1
+fi
 exit 0
