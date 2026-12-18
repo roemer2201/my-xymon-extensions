@@ -27,9 +27,10 @@
 #   4. mtime of the cached primary metadata per repository, straight
 #      from the cache directory -> age, compared with DNF_MAXAGE; a
 #      repository without it makes the result incomplete
-#   5. dnf -C check-update            -> packages with updates, and
+#   5. rpm -qa                        -> newest package installation
+#      dnf -C check-update            -> packages with updates, and
 #      dnf's own "Security: kernel ..." lines (reboot pending) -
-#      or, while nothing it depends on has changed, the answers of
+#      or, while nothing they depend on has changed, the answers of
 #      steps 5 and 6 from a run at most DNF_REUSE minutes ago
 #   6. only if there are updates:
 #      dnf -C updateinfo summary --updates --security
@@ -38,9 +39,10 @@
 #                                     -> advisories per package
 #      dnf -C updateinfo list --updates --security --with-cve
 #                                     -> CVEs per package
-#   7. status message (worst color wins; overview first) plus a "data"
-#      message with the graphed values if every repository has cached
-#      metadata (plain NCV on the server, see server/README.md)
+#   7. status message (worst color wins; overview first) that ends
+#      with the graphed values in a hidden block - the update counts
+#      only if every repository has cached metadata (SPLITNCV on the
+#      server, see server/README.md)
 #
 # Why "-C" (cache only) on every call: dnf keeps one metadata cache
 # per user. Without -C the xymon user would download its own copy of
@@ -65,14 +67,15 @@
 # $XYMONHOME/etc/my-xymon-extensions/dnf.cfg (see the shipped dnf.cfg;
 # the config file wins over the environment).
 
-# Version: 1.1.1 (2026-11-18)
+# Version: 1.2.0 (2026-12-18)
 
 set -u
 
 # dnf's output is parsed below and must not depend on the locale; the
-# numbers in the data message need a decimal point in every locale.
+# graphed values need a decimal point in every locale.
 LC_ALL=C
 export LC_ALL
+START=$(date +%s)
 
 # ----------------------------------------------------------------------
 # Xymon environment (xymonlaunch or standalone/xymon-run.sh provide
@@ -104,6 +107,8 @@ DNF_OSRELEASE="${DNF_OSRELEASE:-/etc/os-release}"
 DNF_REUSE="${DNF_REUSE:-60}"                    # minutes; 0 = always ask dnf
 DNF_REUSE_WATCH="${DNF_REUSE_WATCH:-/etc/dnf /etc/yum.repos.d /etc/distro.repos.d /var/lib/rpm /usr/lib/sysimage/rpm}"
 DNF_BOOTID="${DNF_BOOTID:-/proc/sys/kernel/random/boot_id}"
+DNF_INSTALL_AGE="${DNF_INSTALL_AGE:-yes}"       # days since the last installation
+DNF_RPM_BIN="${DNF_RPM_BIN:-}"                  # empty: command -v rpm
 
 # Own subdirectory since 0.20.0 ($XYMONHOME/etc is shared with the
 # Xymon server and hobbit-plugins); the old place is the fallback all
@@ -186,27 +191,79 @@ raise() {
     esac
 }
 
-# send_report <color> <status-body-file> [data-body-file]
+# send_report <color> <status-body-file> -- the status, followed by
+# the hidden block with the graphed values (none for "clear": the test
+# does not apply, so there is nothing to graph)
 send_report() {
+    {
+        cat "${2}"
+        [ "${1}" = clear ] || metrics_block
+    } > "${WORKDIR}/message" || return 1
     if [ -n "${XYMON:-}" ] && [ -n "${XYMSRV:-}" ]; then
         "${XYMON}" "${XYMSRV}" "status+${DNF_LIFETIME} ${MACHINE}.${COLUMN} ${1} $(date) - dnf: ${SUMMARY:-${1}}
 
-$(cat "${2}")" || return 1
-        if [ -n "${3:-}" ] && [ -s "${3:-}" ]; then
-            "${XYMON}" "${XYMSRV}" "data ${MACHINE}.${COLUMN}
-$(cat "${3}")" || return 1
-        fi
+$(cat "${WORKDIR}/message")" || return 1
     else
-        # No Xymon environment: print the messages (manual test run)
+        # No Xymon environment: print the message (manual test run)
         echo "status+${DNF_LIFETIME} ${MACHINE}.${COLUMN} ${1} $(date) - dnf: ${SUMMARY:-${1}}"
         echo ""
-        cat "${2}"
-        if [ -n "${3:-}" ] && [ -s "${3:-}" ]; then
-            echo ""
-            echo "data ${MACHINE}.${COLUMN}"
-            cat "${3}"
-        fi
+        cat "${WORKDIR}/message"
     fi
+}
+
+# hours <seconds> -> hours with one decimal, in integer arithmetic
+hours() {
+    h_tenths=$(( ${1} * 10 / 3600 ))
+    printf '%s.%s' "$(( h_tenths / 10 ))" "$(( h_tenths % 10 ))"
+}
+
+# metric <name> <value> -- one "name : value" line, nothing if the
+# value is unknown (empty)
+metric() {
+    [ -z "${2}" ] || printf '%s : %s\n' "${1}" "${2}"
+}
+
+# metrics_block -- the graphed values as "name : value" lines inside an
+# HTML comment: invisible on the status page, but read by xymond_rrd's
+# NCV parser (xymond/rrd/do_ncv.c), which "<!-- ncv_end -->" then stops.
+# The server stores each name in its own RRD file (SPLITNCV_dnf), so a
+# value that is not known is left out - the graph gets a gap, not a 0.
+metrics_block() {
+    mb_now=$(date +%s)
+    mb_run=$((mb_now - START))
+    [ "${mb_run}" -ge 0 ] || mb_run=0
+    mb_install=""
+    if [ -n "${INSTALLTIME}" ]; then
+        mb_install=$(awk -v n="${mb_now}" -v t="${INSTALLTIME}" \
+            'BEGIN { d = (n - t) / 86400; if (d < 0) d = 0; printf "%.2f", d }')
+    fi
+    printf '<!--\n'
+    if [ "${M_COUNTS}" = yes ]; then
+        metric updates "${NUPDATES}"
+        metric security "${NSEC}"
+        metric other "${NOTHER}"
+        metric critical "${N_CRITICAL}"
+        metric important "${N_IMPORTANT}"
+        metric moderate "${N_MODERATE}"
+        metric low "${N_LOW}"
+        metric unknown "${N_UNKNOWN}"
+        metric cves "${NCVES}"
+        metric pkgcritical "${P_CRITICAL}"
+        metric pkgimportant "${P_IMPORTANT}"
+        metric pkgmoderate "${P_MODERATE}"
+        metric pkglow "${P_LOW}"
+        metric pkgunknown "${P_UNKNOWN}"
+    fi
+    metric reboot "${M_REBOOT}"
+    metric repos "${M_REPOS}"
+    metric repoproblems "${M_REPOPROBLEMS}"
+    metric agemin "${M_AGEMIN}"
+    metric agemax "${M_AGEMAX}"
+    metric maxage "${M_MAXAGE}"
+    metric installage "${mb_install}"
+    metric reused "${M_REUSED}"
+    metric runtime "${mb_run}"
+    printf '%s\n' '-->' '<!-- ncv_end -->'
 }
 
 # ----------------------------------------------------------------------
@@ -215,27 +272,42 @@ $(cat "${3}")" || return 1
 
 # One spelling for the awk program that prints the package list.
 if is_yes "${DNF_SHOW_CVES}"; then DNF_SHOW_CVES=yes; else DNF_SHOW_CVES=no; fi
+if is_yes "${DNF_INSTALL_AGE}"; then DNF_INSTALL_AGE=yes; else DNF_INSTALL_AGE=no; fi
+if [ "${DNF_INSTALL_AGE}" = yes ] && [ -z "${DNF_RPM_BIN}" ]; then
+    DNF_RPM_BIN=$(command -v rpm || true)
+fi
 
 WORKDIR=$(mktemp -d "${XYMONTMP}/dnf.XXXXXX") || exit 1
 trap 'rm -rf "${WORKDIR}"' EXIT INT TERM
 
 STATUS="${WORKDIR}/status"
-DATA="${WORKDIR}/data"
 REPOTXT="${WORKDIR}/repotxt"      # one line per repository
 PROBLEMS="${WORKDIR}/problems"    # overview lines about repositories
-: > "${DATA}"
 : > "${REPOTXT}"
 : > "${PROBLEMS}"
 SUMMARY=""
 WORST=green
 
-# The status is for humans only - the metrics travel in the separate
-# "data" message. xymond_rrd's NCV parser treats both ":" and "=" as a
-# name/value separator, so without the ncv_skip markers a line like
-# "Security updates: 3" would end up in an RRD.
+# The graphed values (metrics_block): empty means not known (yet).
+M_COUNTS=no         # yes: NUPDATES ... P_UNKNOWN are complete
+M_REBOOT=""
+M_REPOS=""
+M_REPOPROBLEMS=""
+M_AGEMIN=""
+M_AGEMAX=""
+M_MAXAGE=""
+M_REUSED=""
+INSTALLTIME=""      # epoch of the newest package installation
+
+# The text of the status is for people only and sits between the
+# ncv_skip markers: xymond_rrd's NCV parser treats both ":" and "=" as
+# a name/value separator, so a line like "Security updates: 3" would
+# otherwise end up in an RRD. The values for the graphs follow it in a
+# hidden block (metrics_block).
 
 # short_report <color> <summary> <text> -- a report without package
-# lists and without metrics, for "not applicable" and "no repository".
+# lists, for "not applicable" (clear: no values at all) and "no
+# repository" (only the values known by then).
 short_report() {
     SUMMARY="${2}"
     {
@@ -260,6 +332,25 @@ run_dnf() {
         "${DNF_BIN}" -C "$@" \
             > "${WORKDIR}/${rd_name}.out" 2> "${WORKDIR}/${rd_name}.err"
     fi
+}
+
+# query_install_time -- set INSTALLTIME to the newest installation time
+# in the rpm database (epoch seconds), or leave it empty. "gpg-pubkey"
+# entries are imported signing keys, not packages. Any failure only
+# costs this one value.
+query_install_time() {
+    INSTALLTIME=""
+    [ "${DNF_INSTALL_AGE}" = yes ] || return 0
+    [ -n "${DNF_RPM_BIN}" ] && [ -x "${DNF_RPM_BIN}" ] || return 0
+    if [ "${DNF_TIMEOUT}" -gt 0 ] && command -v timeout >/dev/null 2>&1; then
+        timeout "${DNF_TIMEOUT}" "${DNF_RPM_BIN}" -qa --qf '%{NAME} %{INSTALLTIME}\n' \
+            > "${WORKDIR}/rpm.out" 2>/dev/null
+    else
+        "${DNF_RPM_BIN}" -qa --qf '%{NAME} %{INSTALLTIME}\n' \
+            > "${WORKDIR}/rpm.out" 2>/dev/null
+    fi || return 0
+    INSTALLTIME=$(awk '$1 != "gpg-pubkey" && NF == 2 && $2 ~ /^[0-9]+$/ && $2 + 0 > max { max = $2 + 0 }
+        END { if (max > 0) printf "%.0f\n", max }' "${WORKDIR}/rpm.out")
 }
 
 # fail_report <name> <exit-code> <command> [reason] -- dnf output is unusable, so
@@ -337,6 +428,8 @@ awk '$1 == "repo" && $2 == "id" { next }
     "${WORKDIR}/repolist.out" > "${WORKDIR}/repos"
 
 NREPOS=$(wc -l < "${WORKDIR}/repos" | tr -d ' ')
+M_REPOS=${NREPOS}
+M_MAXAGE=${DNF_MAXAGE}
 if [ "${NREPOS}" -eq 0 ]; then
     short_report yellow "no enabled package repository" \
         "&yellow No package repository is enabled on this host, so no update can be found - neither a security update nor any other.
@@ -357,12 +450,6 @@ NSTALE=0
 NNOCACHE=0
 AGEMIN=""
 AGEMAX=""
-
-# hours <seconds> -> hours with one decimal, in integer arithmetic
-hours() {
-    h_tenths=$(( ${1} * 10 / 3600 ))
-    printf '%s.%s' "$(( h_tenths / 10 ))" "$(( h_tenths % 10 ))"
-}
 
 # The manual fallback may be a shared /tmp. Only keep persistent
 # answers in a directory owned by this uid and writable by it alone.
@@ -429,6 +516,9 @@ done < "${WORKDIR}/repos"
 
 NREPOPROBLEMS=$((NSTALE + NNOCACHE))
 [ "${NREPOPROBLEMS}" -eq 0 ] || raise yellow
+M_REPOPROBLEMS=${NREPOPROBLEMS}
+[ -z "${AGEMIN}" ] || M_AGEMIN=$(hours "${AGEMIN}")
+[ -z "${AGEMAX}" ] || M_AGEMAX=$(hours "${AGEMAX}")
 
 # --- reuse of dnf's answers --------------------------------------------
 # Steps 5 and 6 load the metadata of every enabled repository, several
@@ -446,12 +536,16 @@ NREPOPROBLEMS=$((NSTALE + NNOCACHE))
 #   - the file is younger than DNF_REUSE minutes.
 # The file is written to a temporary name and renamed, so a reader
 # never sees half of it; answers of a failed dnf call are never kept.
+# The newest installation time from the rpm database travels with the
+# answers: it only changes with that database, which DNF_REUSE_WATCH
+# covers.
 REUSEFILE="${XYMONTMP}/dnf-reuse.${COLUMN}"
 REUSED=no
 REUSE_AGE=0
 if [ "${DNF_REUSE}" -gt 0 ]; then
     REUSEKEY=$({
-        printf '%s\n' "${DNF_VERSION}" "${DNF_BIN}" "${DNF_CACHEDIR}" "${DNF_REUSE_WATCH}" "${reuse_boot}"
+        printf '%s\n' "${DNF_VERSION}" "${DNF_BIN}" "${DNF_CACHEDIR}" "${DNF_REUSE_WATCH}" "${reuse_boot}" \
+            "${DNF_INSTALL_AGE}" "${DNF_RPM_BIN}"
         cat "${WORKDIR}/repos" "${WORKDIR}/fingerprint"
     } | cksum)
 fi
@@ -475,8 +569,13 @@ reuse_load() {
     done
     mkdir "${WORKDIR}/reuse" || return 1
     awk -v key="${REUSEKEY}" -v dir="${WORKDIR}/reuse" '
-        NR == 1 { if ($0 != "dnf-reuse 1") { bad = 1; exit } next }
+        NR == 1 { if ($0 != "dnf-reuse 2") { bad = 1; exit } next }
         NR == 2 { if ($0 != "key " key) { bad = 1; exit } next }
+        NR == 3 {
+            if ($1 != "install" || NF != 2 || $2 !~ /^([0-9]+|-)$/) { bad = 1; exit }
+            print $2 > (dir "/install")
+            next
+        }
         left > 0 { print > (dir "/" name ".out"); left--; next }
         $1 == "file" && NF == 4 && $2 ~ /^(check|summary|list|cve)$/ &&
         $3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ {
@@ -496,6 +595,8 @@ reuse_load() {
     done
     CHECK_RC=$(cat "${WORKDIR}/reuse/check.rc") || return 1
     case "${CHECK_RC}" in 0|100) ;; *) return 1 ;; esac
+    INSTALLTIME=$(cat "${WORKDIR}/reuse/install") || return 1
+    [ "${INSTALLTIME}" != "-" ] || INSTALLTIME=""
     return 0
 }
 
@@ -510,7 +611,7 @@ reuse_save() {
 }
 
 write_answers() {
-    printf 'dnf-reuse 1\nkey %s\n' "${REUSEKEY}" || return 1
+    printf 'dnf-reuse 2\nkey %s\ninstall %s\n' "${REUSEKEY}" "${INSTALLTIME:--}" || return 1
     for rs_name in check summary list cve; do
         rs_rc=0
         [ "${rs_name}" = check ] && rs_rc=${CHECK_RC}
@@ -529,7 +630,12 @@ write_answers() {
 # already reported such a repository by name.
 if reuse_load; then
     REUSED=yes
+    M_REUSED=1
 else
+    M_REUSED=0
+    # rpm first: whatever a read-only query might touch below
+    # DNF_REUSE_WATCH is then older than the saved answers.
+    query_install_time
     # Use the beginning of the query as the reference: an rpm transaction
     # before the last updateinfo call must invalidate this batch too.
     : > "${WORKDIR}/query-start"
@@ -916,24 +1022,16 @@ fi
 } > "${STATUS}"
 
 # A skipped repository can hide updates. Keep the status findings, but
-# do not send partial counts to the graphs.
-if [ "${NNOCACHE}" -gt 0 ]; then
-    send_report "${WORST}" "${STATUS}"
-    exit "$?"
+# do not send partial counts to the graphs; a pending reboot dnf did
+# report is a fact all the same.
+if [ "${NNOCACHE}" -eq 0 ]; then
+    M_COUNTS=yes
+    if [ "${DNF_REBOOT_COLOR}" != off ]; then
+        if [ "${REBOOT}" = yes ]; then M_REBOOT=1; else M_REBOOT=0; fi
+    fi
+elif [ "${REBOOT}" = yes ]; then
+    M_REBOOT=1
 fi
 
-# All values or none: plain NCV creates the RRD file with the datasets
-# of the FIRST message it sees.
-{
-    printf 'updates : %s\n' "${NUPDATES}"
-    printf 'security : %s\n' "${NSEC}"
-    printf 'critical : %s\n' "${N_CRITICAL}"
-    printf 'important : %s\n' "${N_IMPORTANT}"
-    printf 'moderate : %s\n' "${N_MODERATE}"
-    printf 'low : %s\n' "${N_LOW}"
-    printf 'unknown : %s\n' "${N_UNKNOWN}"
-    printf 'cves : %s\n' "${NCVES}"
-} > "${DATA}"
-
-send_report "${WORST}" "${STATUS}" "${DATA}"
+send_report "${WORST}" "${STATUS}"
 exit "$?"

@@ -1,0 +1,38 @@
+#!/bin/sh
+# fakerpm - rpm stand-in for the dnf.sh unit tests (tests/run.sh).
+#
+# Answers only the one query dnf.sh makes:
+#   rpm -qa --qf '%{NAME} %{INSTALLTIME}\n'
+# with a few packages, the newest one installed FAKERPM_DAYS days ago
+# (default 3), and a signing key imported just now - a key is not a
+# package installation, so it must not count.
+#
+# Controlled through the environment:
+#   FAKERPM_DAYS  age of the newest package installation in days
+#   FAKERPM_RC    exit code (default 0); non-zero prints nothing
+#   FAKERPM_LOG   append each command line to this file
+set -u
+
+if [ -n "${FAKERPM_LOG:-}" ]; then
+    printf '%s\n' "$*" >> "$FAKERPM_LOG"
+fi
+
+if [ "$#" -ne 3 ] || [ "$1" != "-qa" ] || [ "$2" != "--qf" ] ||
+   [ "$3" != '%{NAME} %{INSTALLTIME}\n' ]; then
+    echo "fakerpm: unexpected invocation: $*" >&2
+    exit 99
+fi
+
+rc=${FAKERPM_RC:-0}
+if [ "$rc" -ne 0 ]; then
+    echo "fakerpm: error: cannot open Packages database" >&2
+    exit "$rc"
+fi
+
+now=$(date +%s)
+newest=$((now - ${FAKERPM_DAYS:-3} * 86400))
+printf 'bash %s\n' "$((newest - 86400 * 30))"
+printf 'gpg-pubkey %s\n' "$now"
+printf 'kernel-core %s\n' "$newest"
+printf 'glibc %s\n' "$((newest - 3600))"
+exit 0
