@@ -186,7 +186,7 @@ function span(s) {
 # Rates from the sampler's totals over the sampler's own clock. A new
 # epoch (sampler start, nfsd statistics reset) or an ambiguous interval
 # (gen) gives no common key with the previous run, so the rate is U.
-function sampled(    ok,key,sdt,age,publish,stale_after,dro,dwo) {
+function sampled(    ok,key,sdt,age,publish,stale_after,opkey,opstart,dro,dwo) {
     rd = wr = "U"
     sio["read"] = sio["write"] = "U"
     ok = sampler["version"] == "1" && sampler["boot"] == boot
@@ -211,10 +211,16 @@ function sampled(    ok,key,sdt,age,publish,stale_after,dro,dwo) {
     print key "time", sampler["time"] > state
     print key "read", sampler["read"] > state
     print key "write", sampler["write"] > state
-    # READ/WRITE counts of the same sampler snapshots (since 0.39.2).
-    if (number(sampler["rops"]) && number(sampler["wops"])) {
-        print key "rops", sampler["rops"] > state
-        print key "wops", sampler["wops"] > state
+    # Size needs a continuous operation series as well as a byte series.
+    # An older sampler with totals but no separate generation has its
+    # own baseline, so a change of state format cannot mix the counters.
+    opstart = ("opstart" in sampler ? sampler["opstart"] : "legacy")
+    if (number(sampler["rops"]) && number(sampler["wops"]) &&
+        (!("opstart" in sampler) || (number(opstart) &&
+            opstart+0 >= sampler["epoch"]+0 && opstart+0 <= sampler["time"]+0))) {
+        opkey = key "ops|" opstart "|"
+        print opkey "read", sampler["rops"] > state
+        print opkey "write", sampler["wops"] > state
     }
     if ((key "time") in prev) {
         sdt = (sampler["time"] - prev[key "time"]) / 100
@@ -223,9 +229,9 @@ function sampled(    ok,key,sdt,age,publish,stale_after,dro,dwo) {
             rd = (sampler["read"] - prev[key "read"]) / sdt
             wr = (sampler["write"] - prev[key "write"]) / sdt
             # Mean I/O size from bytes and operations of the same samples.
-            if ((key "rops") in prev && number(sampler["rops"])) {
-                dro = sampler["rops"] - prev[key "rops"]
-                dwo = sampler["wops"] - prev[key "wops"]
+            if (opkey != "" && ((opkey "read") in prev) && ((opkey "write") in prev)) {
+                dro = sampler["rops"] - prev[opkey "read"]
+                dwo = sampler["wops"] - prev[opkey "write"]
                 if (dro > 0) sio["read"] = (sampler["read"] - prev[key "read"]) / dro / 1024
                 if (dwo > 0) sio["write"] = (sampler["write"] - prev[key "write"]) / dwo / 1024
             }

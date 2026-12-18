@@ -505,6 +505,11 @@ done
 exit 0
 
 %changelog
+* Fri Dec 18 2026 roemer2201 <r.oliver@web.de> - 0.39.3-1
+- nfsserver: keep byte throughput available when the sampler's READ/WRITE
+  counters are incomplete or unexpectedly wide. Restart only the I/O
+  size baseline when operation statistics disappear, change or recover.
+
 * Wed Dec 16 2026 roemer2201 <r.oliver@web.de> - 0.39.2-1
 - smart: sudoers.example and the README said variant A (regular
   expressions) matches nothing on sudo before 1.9.10. On EL 8 and

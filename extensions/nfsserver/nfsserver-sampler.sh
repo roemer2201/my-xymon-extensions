@@ -10,7 +10,7 @@
 # A long-running xymonlaunch task: it stops when xymonlaunch is gone and
 # removes its totals when it stops.
 # Usage: nfsserver-sampler.sh [--help]
-# Version: 1.2.0 (2026-12-16)
+# Version: 1.2.1 (2026-12-18)
 set -u
 export LC_ALL=C
 
@@ -225,13 +225,23 @@ read_uptime() { # sets stamp (1/100 s)
     case "${up%.*}" in *[!0-9]*) return 1 ;; esac
     stamp=$(( ${up%.*} * 100 + 1${up#*.} - 100 ))
 }
+# /proc prints unsigned decimal values without leading zeros.
+u32() {
+    case "$1" in ''|0[0-9]*|*[!0-9]*) return 1 ;; esac
+    [ "${#1}" -le 10 ] && [ "$1" -lt "$two32" ]
+}
+# Require the declared number of counters, not just enough fields to
+# extract READ/WRITE. A truncated row is not an absent protocol.
+op_row() {
+    [ "$#" -ge "$1" ] && u32 "$2" && [ "$2" -eq "$(($# - 2))" ]
+}
 sample() { # sets first/now, cr, cw, cc, the READ/WRITE counts and ops
     # The kernel formats the counters during the read. If the sampler
     # is delayed anywhere around it, use both timestamps to bound the
     # interval instead of assuming the counters were read at its start.
     read_uptime || return 1
     first=$stamp
-    cr='' cw='' cc='' ops=''
+    cr='' cw='' cc='' ops='' ops_bad=no
     o2r=0 o2w=0 o3r=0 o3w=0 o4r=0 o4w=0
     [ -r "$proc/net/rpc/nfsd" ] || return 1
     # READ and WRITE of the same snapshot as the bytes, for the mean I/O
@@ -245,34 +255,49 @@ sample() { # sets first/now, cr, cw, cc, the READ/WRITE counts and ops
         case "$key" in
             io) cr=${1:-} cw=${2:-} ;;
             rpc) cc=${1:-} ;;
-            proc2) if [ "$#" -ge 10 ]; then o2r=$8 o2w=${10} ops="${ops}2"; fi ;;
-            proc3) if [ "$#" -ge 9 ]; then o3r=$8 o3w=$9 ops="${ops}3"; fi ;;
-            proc4ops) if [ "$#" -ge 40 ]; then o4r=${27} o4w=${40} ops="${ops}4"; fi ;;
+            proc2)
+                if op_row 11 "$@" && u32 "$8" && u32 "${10}"; then
+                    o2r=$8 o2w=${10} ops="${ops}2"
+                else
+                    ops_bad=yes
+                fi ;;
+            proc3)
+                if op_row 10 "$@" && u32 "$8" && u32 "$9"; then
+                    o3r=$8 o3w=$9 ops="${ops}3"
+                else
+                    ops_bad=yes
+                fi ;;
+            proc4ops)
+                if op_row 41 "$@" && u32 "${27}" && u32 "${40}"; then
+                    o4r=${27} o4w=${40} ops="${ops}4"
+                else
+                    ops_bad=yes
+                fi ;;
         esac
     done < "$proc/net/rpc/nfsd" || { set +f; return 1; }
     set +f
     read_uptime || return 1
     now=$stamp
     [ "$now" -ge "$first" ] || return 1
-    for value in "$cr" "$cw" "$cc" "$o2r" "$o2w" "$o3r" "$o3w" "$o4r" "$o4w"; do
-        case "$value" in ''|*[!0-9]*) return 1 ;; esac
-        # Larger values mean the counters are not the 32-bit ones after all.
-        [ "${#value}" -le 10 ] && [ $(( value < two32 )) -eq 1 ] || return 1
-    done
+    # Optional operation statistics must not erase a good byte sample.
+    [ "$ops_bad" = no ] || ops=
+    u32 "$cr" && u32 "$cw" && u32 "$cc"
 }
 keep_ops() { p2r=$o2r p2w=$o2w p3r=$o3r p3w=$o3w p4r=$o4r p4w=$o4w pops=$ops; }
+write_state() {
+    printf 'version 1\nboot %s\nepoch %s\ngen %s\ntime %s\nread %s\nwrite %s\nstep %s\nsave %s\n' \
+        "$boot" "$epoch" "$gen" "$last" "$tr" "$tw" "$step" "$save" || return 1
+    [ -n "$pops" ] || return 0
+    printf 'opstart %s\nrops %s\nwops %s\n' "$opstart" "$tro" "$two"
+}
 save_state() {
-    if printf 'version 1\nboot %s\nepoch %s\ngen %s\ntime %s\nread %s\nwrite %s\nrops %s\nwops %s\nstep %s\nsave %s\n' \
-            "$boot" "$epoch" "$gen" "$last" "$tr" "$tw" "$tro" "$two" "$step" "$save" > "$state/sampler.new" &&
-       mv -f "$state/sampler.new" "$state/sampler"; then
-        :
-    else
+    if ! write_state > "$state/sampler.new" || ! mv -f "$state/sampler.new" "$state/sampler"; then
         log 'cannot write the totals'
     fi
     saved=$last
 }
 new_epoch() { # new_epoch REASON - totals restart at 0
-    epoch=$now gen=0 tr=0 tw=0 tro=0 two=0
+    epoch=$now gen=0 tr=0 tw=0 tro=0 two=0 opstart=$now
     pr=$cr pw=$cw pc=$cc last=$now prev_first=$first
     keep_ops
     log "counting from 0: $1"
@@ -301,11 +326,7 @@ while :; do
         [ "$bdt" -le 7000 ] || bdt=7000
         # A reset (only on loading the nfsd module) sets every counter to
         # 0. The RPC call counter can only wrap from just below 2^32.
-        # The lines of a loaded nfsd module do not come and go; if they
-        # do, the operation counts cannot be continued.
-        if [ "$ops" != "$pops" ]; then
-            new_epoch 'nfsd operation counters changed'
-        elif [ $(( cc < pc && dt < 42950 && pc < two32 - callmax * dt )) -eq 1 ]; then
+        if [ $(( cc < pc && dt < 42950 && pc < two32 - callmax * dt )) -eq 1 ]; then
             new_epoch 'nfsd statistics were reset'
         else
             dr=$(( (cr - pr + two32) % two32 ))
@@ -321,14 +342,18 @@ while :; do
                 fast=yes
             fi
             tr=$((tr + dr)) tw=$((tw + dw))
-            # READ/WRITE counts wrap only after 2^32 operations: at most
-            # once per sample, so the increment modulo 2^32 is exact.
-            tro=$(( tro + (o2r - p2r + two32) % two32 + (o3r - p3r + two32) % two32 + (o4r - p4r + two32) % two32 ))
-            two=$(( two + (o2w - p2w + two32) % two32 + (o3w - p3w + two32) % two32 + (o4w - p4w + two32) % two32 ))
+            # A change in the available operation counters invalidates
+            # size calculations across this sample, not the byte rates.
+            if [ "$ops" != "$pops" ]; then
+                opstart=$now tro=0 two=0
+            elif [ -n "$ops" ]; then
+                tro=$(( tro + (o2r - p2r + two32) % two32 + (o3r - p3r + two32) % two32 + (o4r - p4r + two32) % two32 ))
+                two=$(( two + (o2w - p2w + two32) % two32 + (o3w - p3w + two32) % two32 + (o4w - p4w + two32) % two32 ))
+            fi
             pr=$cr pw=$cw pc=$cc last=$now prev_first=$first
             keep_ops
             # awk, which computes the rates, is exact up to 2^53.
-            if [ $(( tr > 4503599627370496 || tw > 4503599627370496 )) -eq 1 ]; then
+            if [ $(( tr > 4503599627370496 || tw > 4503599627370496 || tro > 4503599627370496 || two > 4503599627370496 )) -eq 1 ]; then
                 new_epoch 'the totals reached 2^52'
             else
                 [ $((last - saved)) -lt $((save * 100)) ] || save_state
