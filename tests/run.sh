@@ -1679,11 +1679,14 @@ export FAKEDNF="$TESTDIR/dnf/fakednf"
 export FAKEDNF_CACHE="$TMP/dnf-cache"
 export FAKEDNF_LOG="$TMP/dnf-calls"
 export FAKEDNF_OSRELEASE="$TESTDIR/dnf/os-release"
+export FAKERPM="$TESTDIR/dnf/fakerpm"
+export FAKERPM_LOG="$TMP/dnf-rpm-calls"
 export DNF_CFG="$TESTDIR/dnf/dnf_test.cfg"
 unset DNF_COLUMN DNF_MAXAGE DNF_TIMEOUT DNF_LIFETIME DNF_UPDATES_COLOR \
     DNF_SEC_CRITICAL_COLOR DNF_SEC_IMPORTANT_COLOR DNF_SEC_MODERATE_COLOR \
     DNF_SEC_LOW_COLOR DNF_SEC_UNKNOWN_COLOR DNF_REBOOT_COLOR DNF_SHOW_CVES \
-    DNF_REUSE_WATCH DNF_BOOTID FAKEDNF_VERSION 2>/dev/null || true
+    DNF_REUSE_WATCH DNF_BOOTID DNF_INSTALL_AGE FAKEDNF_VERSION \
+    FAKERPM_DAYS FAKERPM_RC 2>/dev/null || true
 # The scenarios share $XYMONTMP and repository lists, so reusing dnf's
 # answers would mix them up: off here, tested on its own below.
 export DNF_REUSE=0
@@ -1706,13 +1709,30 @@ dnf_run() {
     [ -d "$1" ] && dr_data=$1
     shift
     : > "$FAKEDNF_LOG"
+    : > "$FAKERPM_LOG"
     # shellcheck disable=SC2086  # TESTSH may be multi-word ("busybox sh")
     env FAKEDNF_DATA="$dr_data" "$@" $TESTSH "$REPO/extensions/dnf/dnf.sh"
 }
-# dnf_status <output> -> the status message only, without the "data"
-# message that follows it
-dnf_status() {
-    printf '%s\n' "$1" | awk '/^data / { exit } { print }'
+# The names dnf.sh may send in its hidden block, one RRD file each
+# (dnf,<name>.rrd) through SPLITNCV_dnf on the server.
+DNF_NAMES="updates security other critical important moderate low unknown cves
+pkgcritical pkgimportant pkgmoderate pkglow pkgunknown reboot repos
+repoproblems agemin agemax maxage installage reused runtime"
+# dnf_ncv <output> -> what xymond_rrd's NCV parser takes from the
+# status, as "name value" lines: the hidden block up to
+# "<!-- ncv_end -->". Any other line outside the skip block comes out
+# as "STRAY <line>", a name dnf.sh is not meant to send as
+# "UNKNOWN <name>".
+dnf_ncv() {
+    ncv_view "$1" | awk -v names="$DNF_NAMES" '
+        BEGIN { n = split(names, a, /[ \n]+/); for (i = 1; i <= n; i++) known[a[i]] = 1 }
+        /^<!-- ncv_end -->$/ { exit }
+        /^(<!--|-->)$/ || /^$/ { next }
+        /^[a-z]+ : -?[0-9]+(\.[0-9]+)?$/ {
+            if ($1 in known) print $1, $3; else print "UNKNOWN " $1
+            next
+        }
+        { print "STRAY " $0 }'
 }
 # dnf_line <output> <ERE> -> number of the first line matching
 dnf_line() {
@@ -1801,17 +1821,39 @@ expect "$out" '^&green baseos \(Rocky Linux 10 - BaseOS\): metadata 0\.0 hour\(s
     "repository list: id, name and metadata age"
 expect "$out" '^&green install_repos_site_el10 \(created by dnf config-manager from file:///install/repos/site/el10\): ' \
     "repository list: a name with spaces and a URL survives"
-expect "$out" '^data testhost\.dnf$' "data message for the graphs follows"
-expect "$out" '^updates : 20$'   "data: all pending updates"
-expect "$out" '^security : 12$'  "data: packages with security updates"
-expect "$out" '^critical : 1$'   "data: critical notices"
-expect "$out" '^important : 11$' "data: important notices"
-expect "$out" '^moderate : 6$'   "data: moderate notices"
-expect "$out" '^low : 1$'        "data: low notices"
-expect "$out" '^unknown : 0$'    "data: notices without severity"
-expect "$out" '^cves : 24$'      "data: distinct CVEs"
-expect_not "$(ncv_view "$(dnf_status "$out")")" '.' \
-    "no dnf status line outside the skip block reaches the NCV parser"
+expect_not "$out" '^data ' "no separate data message: the values travel in the status"
+expect "$out" '^<!-- ncv_skipend -->$' "the text for people ends the skip block"
+expect "$(printf '%s\n' "$out" | tail -n 1)" '^<!-- ncv_end -->$' \
+    "the hidden block ends the status and stops the NCV parser"
+ncv=$(dnf_ncv "$out")
+expect_not "$ncv" '^(STRAY|UNKNOWN) ' \
+    "only the hidden block reaches the NCV parser, with known names only"
+expect "$ncv" '^updates 20$'     "values: all pending updates"
+expect "$ncv" '^security 12$'    "values: packages with security updates"
+expect "$ncv" '^other 8$'        "values: packages with other updates"
+expect "$ncv" '^critical 1$'     "values: critical notices"
+expect "$ncv" '^important 11$'   "values: important notices"
+expect "$ncv" '^moderate 6$'     "values: moderate notices"
+expect "$ncv" '^low 1$'          "values: low notices"
+expect "$ncv" '^unknown 0$'      "values: notices without severity"
+expect "$ncv" '^cves 24$'        "values: distinct CVEs"
+expect "$ncv" '^pkgcritical 1$'  "values: packages whose worst advisory is critical"
+expect "$ncv" '^pkgimportant 6$' "values: ... important"
+expect "$ncv" '^pkgmoderate 5$'  "values: ... moderate"
+expect "$ncv" '^pkglow 0$'       "values: ... low (a low notice on a worse package does not count)"
+expect "$ncv" '^pkgunknown 0$'   "values: ... without severity"
+expect "$ncv" '^reboot 1$'       "values: reboot pending"
+expect "$ncv" '^repos 7$'        "values: enabled repositories"
+expect "$ncv" '^repoproblems 0$' "values: repositories with missing or stale metadata"
+expect "$ncv" '^agemin 0\.0$'    "values: age of the freshest metadata in hours"
+expect "$ncv" '^agemax 0\.0$'    "values: age of the oldest metadata in hours"
+expect "$ncv" '^maxage 72$'      "values: the configured age limit"
+expect "$ncv" '^installage 3\.00$' \
+    "values: days since the last package installation (an imported key does not count)"
+expect "$ncv" '^reused 0$'       "values: dnf was asked"
+expect "$ncv" '^runtime [0-9]+$' "values: run time in seconds"
+expect "$(cat "$FAKERPM_LOG")" '^-qa --qf %\{NAME\} %\{INSTALLTIME\}\\n$' \
+    "the installation time comes from one rpm query"
 calls=$(cat "$FAKEDNF_LOG")
 expect_not "$(printf '%s\n' "$calls" | grep -v '^-C ')" '.' \
     "every dnf query is cache-only (-C)"
@@ -1852,7 +1894,17 @@ expect "$out" '^status\+30 testhost\.dnf red ' "DNF_REBOOT_COLOR=red is honored"
 # Column name and status lifetime
 out=$(dnf_run updates DNF_COLUMN=pkg DNF_LIFETIME=120)
 expect "$out" '^status\+120 testhost\.pkg red ' "DNF_COLUMN and DNF_LIFETIME are honored"
-expect "$out" '^data testhost\.pkg$' "the data message follows DNF_COLUMN"
+expect "$out" '^updates : 20$' "the values travel with the renamed column"
+
+# The days since the last installation are optional
+out=$(dnf_run updates FAKERPM_DAYS=40)
+expect "$out" '^installage : 40\.00$' "the installation age follows the rpm database"
+out=$(dnf_run updates FAKERPM_RC=1)
+expect_not "$out" '^installage : ' "a failing rpm query leaves the value out"
+expect "$out" '^updates : 20$' "... and nothing else"
+out=$(dnf_run updates DNF_INSTALL_AGE=no)
+expect_not "$out" '^installage : ' "DNF_INSTALL_AGE=no leaves the value out"
+expect_not "$(cat "$FAKERPM_LOG")" '.' "... and does not ask rpm"
 out=$(dnf_run updates DNF_LIFETIME=00)
 expect "$out" '^status\+30 testhost\.dnf ' "a zero DNF_LIFETIME falls back to 30"
 out=$(dnf_run updates DNF_LIFETIME=soon)
@@ -1865,8 +1917,9 @@ expect "$out" '^status\+30 testhost\.dnf green .* - dnf: packages up to date$' \
     "no pending update reports green"
 expect "$out" '^&green No security update pending$' "green overview line for security"
 expect "$out" '^&green No other update pending$' "green overview line for other updates"
-expect "$out" '^updates : 0$' "data: zero updates are still reported"
-expect "$out" '^cves : 0$' "data: the set of values is complete without updates"
+expect "$out" '^updates : 0$' "values: zero updates are still reported"
+expect "$out" '^cves : 0$' "values: the set of values is complete without updates"
+expect "$out" '^reboot : 0$' "values: no reboot pending"
 expect_not "$(cat "$FAKEDNF_LOG")" 'updateinfo' \
     "without updates the advisory queries are skipped"
 
@@ -1885,6 +1938,8 @@ expect "$out" '^&yellow Repository baseos: metadata is [0-9]+\.[0-9] hour\(s\) o
 expect "$out" '^&green appstream \(Rocky Linux 10 - AppStream\): metadata 0\.0 hour' \
     "the other repository stays green"
 expect "$out" '^updates : 0$' "stale metadata still delivers the values"
+expect "$out" '^repoproblems : 1$' "values: the stale repository is counted"
+expect "$out" '^agemax : [0-9]+\.[0-9]$' "values: the age of the stale metadata"
 # Only the primary metadata tells when a repository was refreshed: the
 # file lists are downloaded on demand, long after the last refresh.
 : > "$FAKEDNF_CACHE/baseos-0123456789abcdef/repodata/filelists.xml.gz"
@@ -1894,6 +1949,7 @@ expect "$out" '^&yellow Repository baseos: metadata is [0-9]+\.[0-9] hour' \
 out=$(dnf_run clean DNF_MAXAGE=0)
 expect "$out" '^status\+30 testhost\.dnf green ' "DNF_MAXAGE=0 disables the age check"
 expect "$out" 'age check disabled' "status says that the age check is off"
+expect "$out" '^maxage : 0$' "values: the graphs learn that there is no limit"
 out=$(dnf_run clean DNF_MAXAGE=9999999)
 expect "$out" '^status\+30 testhost\.dnf green ' "a larger DNF_MAXAGE accepts the old cache"
 out=$(dnf_run clean DNF_MAXAGE=08)
@@ -1918,8 +1974,12 @@ expect "$out" '^status\+30 testhost\.dnf yellow .* - dnf: update status incomple
     "missing primary metadata makes a clean result incomplete"
 expect "$out" '^&yellow Repository baseos: no cached metadata in .* - its updates are unknown$' \
     "overview names the repository without cache"
-expect_not "$out" '^&green No (security|other) update pending$|^data ' \
-    "an incomplete check does not report clean results or send data"
+expect_not "$out" '^&green No (security|other) update pending$' \
+    "an incomplete check does not report clean results"
+expect_not "$out" '^(updates|security|other|critical|cves|pkgcritical|reboot) : ' \
+    "an incomplete check sends no counts and no reboot flag"
+expect "$out" '^repoproblems : 1$' "... but the repository values"
+expect "$out" '^repos : 2$' "... all of them"
 
 # No cache and dnf refuses to work: status unknown, no values
 rm -rf "$FAKEDNF_CACHE/baseos-0123456789abcdef"
@@ -1930,15 +1990,20 @@ expect "$out" "Cache-only enabled but no cache for 'baseos'" "dnf's own error me
 expect "$out" 'dnf makecache' "the hint names the fix"
 expect "$out" '^&yellow Repository baseos: no cached metadata' \
     "the failure report names the repository without cache"
-expect_not "$out" '^data ' "no data message when the status is unknown"
-expect_not "$(ncv_view "$out")" '.' "the failure report is hidden from the NCV parser"
+expect_not "$out" '^(updates|security|cves|reboot) : ' "no counts when the status is unknown"
+expect "$out" '^repoproblems : 1$' "the repository values are still sent"
+expect "$out" '^reused : 0$' "the failed run asked dnf"
+expect "$out" '^installage : 3\.00$' "the installation age does not depend on dnf"
+expect_not "$(dnf_ncv "$out")" '^(STRAY|UNKNOWN) ' \
+    "the failure report is hidden from the NCV parser, the values are not"
 
 dnf_cache updates
 rm -rf "$FAKEDNF_CACHE/crb-0123456789abcdef"
 out=$(dnf_run updates)
 expect "$out" '^status\+30 testhost\.dnf red .*partial results.*1 repository problem\(s\)$' \
     "an incomplete check still reports known severe updates"
-expect_not "$out" '^data ' "an incomplete check with known updates sends no partial counts"
+expect_not "$out" '^(updates|security|cves) : ' "an incomplete check with known updates sends no partial counts"
+expect "$out" '^reboot : 1$' "a reboot dnf reported is sent all the same"
 
 dnf_cache timeout
 out=$(dnf_run timeout)
@@ -1949,7 +2014,8 @@ out=$(dnf_run norepos)
 expect "$out" '^status\+30 testhost\.dnf yellow .* - dnf: no enabled package repository$' \
     "no enabled repository reports yellow"
 expect "$out" '^&yellow No package repository is enabled' "the status explains it"
-expect_not "$out" '^data ' "no data message without repositories"
+expect_not "$out" '^updates : ' "no counts without repositories"
+expect "$out" '^repos : 0$' "the number of repositories is known"
 expect_not "$(cat "$FAKEDNF_LOG")" 'check-update' "without repositories nothing else is queried"
 
 # --- output formats ----------------------------------------------------
@@ -2045,7 +2111,7 @@ printf '%s\n' 'unexpected update output' > "$TMP/dnf-output/check.out"
 out=$(dnf_run "$TMP/dnf-output")
 expect "$out" '^status\+30 testhost\.dnf yellow .* - dnf: update status unknown$' \
     "exit 100 without readable package rows is unknown"
-expect_not "$out" '^data ' "unreadable package output sends no zero counts"
+expect_not "$out" '^updates : ' "unreadable package output sends no zero counts"
 
 # Real dnf 4.20 output, with a security advisory without severity (EPEL)
 dnf_cache unknown
@@ -2085,7 +2151,9 @@ out=$(dnf_run "$TMP/dnf-huge")
 expect "$out" '^&yellow Other updates pending: 3000 package\(s\)$' "3000 updates: overview is complete"
 expect "$out" '^\[report cut here: it exceeds 100000 bytes' "3000 updates: the list is cut"
 expect "$out" '^updates : 3000$' "3000 updates: the values are complete"
-dnf_bytes=$(dnf_status "$out" | wc -c | tr -d ' ')
+expect "$(printf '%s\n' "$out" | tail -n 1)" '^<!-- ncv_end -->$' \
+    "3000 updates: the hidden block survives the cut"
+dnf_bytes=$(printf '%s\n' "$out" | wc -c | tr -d ' ')
 if [ "$dnf_bytes" -lt 131072 ]; then
     echo "ok:   the cut status fits into one argument ($dnf_bytes bytes)"
 else
@@ -2097,13 +2165,15 @@ fi
 out=$(dnf_run clean FAKEDNF_VERSION="dnf5 version 5.2.6.2")
 expect "$out" '^status\+30 testhost\.dnf clear ' "dnf5 reports clear"
 expect "$out" 'dnf5 is not supported' "dnf5 hint present"
+expect_not "$out" '^<!--$' "a clear report carries no values"
 expect_not "$(grep -v '^-C --version$' "$FAKEDNF_LOG")" '.' "dnf5 is not queried any further"
 
 printf '%s\n' 124 > "$TMP/dnf-output/version.rc"
 out=$(dnf_run "$TMP/dnf-output")
 expect "$out" '^&yellow "dnf -C --version" did not finish within 120 second' \
     "the dnf version probe is also subject to the timeout"
-expect_not "$out" '^data ' "a failed version probe sends no data"
+expect_not "$out" '^(updates|repos) : ' "a failed version probe sends no counts"
+expect "$out" '^runtime : [0-9]+$' "... only its run time"
 
 # --- reuse of dnf's answers --------------------------------------------
 # The answers of check-update and updateinfo are reused while the key
@@ -2135,10 +2205,12 @@ dnf_expect_asked() {
         FAIL=1
     fi
 }
-# dnf_comparable <output> -> the messages without date and reuse note
+# dnf_comparable <output> -> the message without date, reuse note, run
+# time and reuse flag
 dnf_comparable() {
     printf '%s\n' "$1" | sed -e 's/^\(status+[0-9]* [^ ]* [a-z]*\) .* - dnf:/\1 - dnf:/' \
-        -e '/^Package and advisory lists: /,/^no repository refresh/d' -e '/^$/d'
+        -e '/^Package and advisory lists: /,/^no repository refresh/d' -e '/^$/d' \
+        -e '/^runtime : /d' -e '/^reused : /d'
 }
 out1=$(dnf_reuse_run)
 dnf_expect_asked yes "reuse: the first run asks dnf"
@@ -2153,8 +2225,9 @@ if ! dnf_asked && ! grep -q 'updateinfo' "$FAKEDNF_LOG" && grep -q 'repolist' "$
 else
     echo "FAIL: reuse: the second run asked dnf again"; FAIL=1
 fi
+expect_not "$(cat "$FAKERPM_LOG")" '.' "reuse: rpm is not asked either"
 if [ "$(dnf_comparable "$out1")" = "$(dnf_comparable "$out2")" ]; then
-    echo "ok:   reuse: status and data message are the same as from dnf itself"
+    echo "ok:   reuse: status and values are the same as from dnf itself"
 else
     echo "FAIL: reuse: the reused result differs"; FAIL=1
 fi
@@ -2162,6 +2235,9 @@ expect "$out2" "^Package and advisory lists: dnf's answers from 0 minute\\(s\\) 
     "reuse: the status says that the answers were reused"
 expect_not "$out1" '^Package and advisory lists:' "reuse: no such note after asking dnf"
 expect "$out2" '^updates : 20$' "reuse: the graphs get the same values"
+expect "$out2" '^installage : 3\.00$' "reuse: the installation time travels with the answers"
+expect "$out1" '^reused : 0$' "reuse: the first run says it asked dnf"
+expect "$out2" '^reused : 1$' "reuse: the second run says it reused the answers"
 
 printf 'boot-2\n' > "$TMP/dnf-bootid"
 dnf_reuse_run > /dev/null
@@ -2207,14 +2283,34 @@ touch -t 209912312359 "$RW/w2/updated.repo"
 dnf_reuse_run DNF_REUSE_WATCH="$RW/w2" > /dev/null
 dnf_expect_asked yes "reuse: a change below DNF_REUSE_WATCH asks dnf again"
 
+# Commit an RPM database change while the installation-time query is
+# still running. Timestamping the cache after rpm would hide the change.
+mkdir -p "$RW/during-rpm"
+rpmdb="$RW/during-rpm/rpmdb.sqlite"
+touch "$rpmdb"
+dnf_reuse_run DNF_REUSE_WATCH="$RW/during-rpm" FAKERPM_CHANGE="$rpmdb" FAKERPM_DAYS=40 > /dev/null
+dnf_expect_asked yes "reuse: the initial RPM snapshot asks dnf"
+out=$(dnf_reuse_run DNF_REUSE_WATCH="$RW/during-rpm" FAKERPM_DAYS=3)
+dnf_expect_asked yes "reuse: a change during the RPM query invalidates its saved answer"
+expect "$out" '^installage : 3\.00$' "reuse: the fresh RPM query replaces the cached installation time"
+
 touch -t 200001010000 "$TMP/dnf-reuse.dnf"
 dnf_reuse_run > /dev/null
 dnf_expect_asked yes "reuse: answers older than DNF_REUSE minutes are not reused"
 
-printf 'dnf-reuse 1\nkey garbage\n' > "$TMP/dnf-reuse.dnf"
+printf 'dnf-reuse 2\nkey garbage\n' > "$TMP/dnf-reuse.dnf"
 out=$(dnf_reuse_run)
 dnf_expect_asked yes "reuse: a damaged file asks dnf again"
 expect "$out" '^updates : 20$' "reuse: ... and reports normally"
+
+# A file written by dnf.sh before 1.2.0 has no installation time.
+dnf_reuse_run > /dev/null
+sed -e '1s/^dnf-reuse 2$/dnf-reuse 1/' -e '3d' "$TMP/dnf-reuse.dnf" > "$TMP/dnf-reuse.old"
+mv "$TMP/dnf-reuse.old" "$TMP/dnf-reuse.dnf"
+dnf_reuse_run > /dev/null
+dnf_expect_asked yes "reuse: answers in the format before 1.2.0 are not reused"
+dnf_reuse_run > /dev/null
+dnf_expect_asked no "reuse: ... the new ones are"
 
 dnf_reuse_run DNF_REUSE=0 > /dev/null
 dnf_expect_asked yes "reuse: DNF_REUSE=0 always asks dnf"
@@ -2230,9 +2326,53 @@ else
 fi
 rm -f "$TMP"/dnf-reuse.*
 
+# --- client names and server files -------------------------------------
+# One RRD file per name (SPLITNCV_dnf), drawn under fixed file names:
+# a name the client sends but no graph draws, or a graph file the
+# client never writes, drifts apart silently.
+dnf_srv="$REPO/extensions/dnf/server"
+dnf_sorted() { tr ' ' '\n' | grep -v '^$' | sort -u; }
+dnf_words() { printf '%s' "$1" | tr '\n' ' '; }
+dnf_sent=$(sed -n 's/^ *metric \([a-z]*\) .*/\1/p' "$REPO/extensions/dnf/dnf.sh" | dnf_sorted)
+if [ "$dnf_sent" = "$(printf '%s\n' "$DNF_NAMES" | tr '\n' ' ' | dnf_sorted)" ]; then
+    echo "ok:   dnf.sh sends exactly the names the tests know"
+else
+    echo "FAIL: dnf.sh names differ from DNF_NAMES: $(dnf_words "$dnf_sent")"; FAIL=1
+fi
+dnf_drawn=$({
+    sed -n 's/.*=dnf,\([a-z]*\)\.rrd:.*/\1/p' "$dnf_srv/graphs.d/dnf.cfg"
+    sed -n 's/^ *FNPATTERN \^dnf,(\([a-z|]*\)).*/\1/p' "$dnf_srv/graphs.d/dnf.cfg" | tr '|' ' '
+} | tr '\n' ' ' | dnf_sorted)
+if [ "$dnf_drawn" = "$dnf_sent" ]; then
+    echo "ok:   every value dnf.sh sends is drawn, every graph file is one it writes"
+else
+    echo "FAIL: graphs.d/dnf.cfg draws [$(dnf_words "$dnf_drawn")], dnf.sh sends [$(dnf_words "$dnf_sent")]"; FAIL=1
+fi
+dnf_sections=$(sed -n 's/^\[\([a-z]*\)\]$/\1/p' "$dnf_srv/graphs.d/dnf.cfg" | dnf_sorted)
+dnf_graphs=$(sed -n 's/^GRAPHS+=",\(.*\)"$/\1/p' "$dnf_srv/xymonserver.d/dnf.cfg" |
+    tr ',' ' ' | sed 's/::[0-9]*//g' | dnf_sorted)
+if [ "$dnf_graphs" = "$dnf_sections" ]; then
+    echo "ok:   GRAPHS lists every dnf graph section"
+else
+    echo "FAIL: GRAPHS [$(dnf_words "$dnf_graphs")] vs. sections [$(dnf_words "$dnf_sections")]"; FAIL=1
+fi
+dnf_status_graphs=$(sed -n 's/^GRAPHS_dnf="\(.*\)"$/\1/p' "$dnf_srv/xymonserver.d/dnf.cfg" | tr ',' ' ' | dnf_sorted)
+if [ "$dnf_status_graphs" = "$(printf '%s\n' "$dnf_sections" | grep -vx dnf)" ]; then
+    echo "ok:   the status page draws every graph but the trends overview"
+else
+    echo "FAIL: GRAPHS_dnf [$(dnf_words "$dnf_status_graphs")] does not match the sections"; FAIL=1
+fi
+if grep -q '^SPLITNCV_dnf="\*:GAUGE"$' "$dnf_srv/xymonserver.d/dnf.cfg" &&
+   ! grep -q '^NCV_dnf=' "$dnf_srv/xymonserver.d/dnf.cfg"; then
+    echo "ok:   the server stores one file per value (SPLITNCV_dnf)"
+else
+    echo "FAIL: xymonserver.d/dnf.cfg must use SPLITNCV_dnf and no NCV_dnf"; FAIL=1
+fi
+
 out=$(dnf_run clean DNF_CFG="$TESTDIR/dnf/dnf_test_nodnf.cfg")
 expect "$out" '^status\+30 testhost\.dnf clear ' "missing dnf reports clear, not red"
 expect "$out" 'dnf not found' "missing dnf hint present"
+expect_not "$out" '^<!--$' "missing dnf: no values"
 
 dnf_left=""
 for dnf_dir in "$TMP"/dnf.??????; do

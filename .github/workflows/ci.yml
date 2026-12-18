@@ -144,9 +144,18 @@ jobs:
           # a Xymon sender the extension prints its messages.
           XYMONHOME=/usr/local/xymon/client sh /usr/local/xymon/client/ext/dnf.sh > /tmp/dnf.out
           head -n 40 /tmp/dnf.out
+          echo ...
+          tail -n 30 /tmp/dnf.out
           head -n 1 /tmp/dnf.out | grep -Eq '^status\+30 [^ ]+\.dnf (green|yellow|red) '
-          grep -Eq '^data [^ ]+\.dnf$' /tmp/dnf.out
+          # The values travel in a hidden block at the end of the status,
+          # the installation age from this release's rpm database.
+          if grep -q '^data ' /tmp/dnf.out; then
+            echo "a separate data message is still sent"; exit 1
+          fi
+          tail -n 1 /tmp/dnf.out | grep -qx '<!-- ncv_end -->'
           grep -Eq '^updates : [0-9]+$' /tmp/dnf.out
+          grep -Eq '^installage : [0-9]+\.[0-9]{2}$' /tmp/dnf.out
+          grep -Eq '^repos : [1-9][0-9]*$' /tmp/dnf.out
 
   opkg:
     name: build .ipk (OpenWrt/TurrisOS)

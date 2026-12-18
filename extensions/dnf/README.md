@@ -4,12 +4,13 @@ Xymon client extension that reports whether a dnf-managed host has
 package updates pending — the dnf counterpart of the `apt` check from
 Debian's `hobbit-plugins`, and built the same way: it only **reads**
 what the system already knows and never downloads anything. Reports
-one status column plus eight values for RRD graphs.
+one status column; its status ends with the values for the RRD graphs
+in a hidden block (see [Graphing](#graphing-xymon-server-setup)).
 
 - **Column:** `dnf` (override with `DNF_COLUMN`)
 - **Platforms:** hosts with dnf 4. Developed against dnf 4.20 on
   Rocky Linux 10; CI runs it against the real dnf and repositories of
-  Rocky Linux 9 and 10. EL8 is untested. dnf5 (Fedora 41 and later) is
+  Rocky Linux 8, 9 and 10. dnf5 (Fedora 41 and later) is
   detected and reports `clear`, as do hosts without dnf (Debian/Ubuntu,
   FreeBSD, OpenWrt).
 - **Requires:** nothing beyond dnf itself — no root rights, no sudo
@@ -98,7 +99,8 @@ LC_ALL=C dnf -C repolist -v --enabled | grep -E '^Repo-(id|expire)'
 
 A repository without cached primary metadata is reported by name.
 If DNF skips it, the column marks the results as incomplete and still
-shows any updates it found. No graph data is sent for that run. If
+shows any updates it found. The update counts are left out of the
+graph values for that run (the repository values are not). If
 DNF refuses to work at all (`Cache-only enabled but no cache for '…'`),
 the column says "update status unknown". Run `dnf makecache` as root
 to rebuild missing metadata.
@@ -200,6 +202,8 @@ See the shipped [dnf.cfg](dnf.cfg).
 | `DNF_SHOW_CVES` | `no` | `yes`: list every CVE id below its package |
 | `DNF_REUSE` | `60` | minutes dnf's answers may be reused while nothing changed (see below); `0` = ask dnf every run |
 | `DNF_REUSE_WATCH` | `/etc/dnf /etc/yum.repos.d /etc/distro.repos.d /var/lib/rpm /usr/lib/sysimage/rpm` | a change below these paths means "ask dnf again" |
+| `DNF_INSTALL_AGE` | `yes` | graph the days since the last package installation (one `rpm -qa` per run that asks dnf); `no` = skip |
+| `DNF_RPM_BIN` | (auto) | rpm binary for that query; missing → the value is left out |
 
 ## Poll interval and cost
 
@@ -237,9 +241,13 @@ took 1.1 s CPU instead of 7.2 s (`xymonext`); `dnf makecache` and a
 package reinstall made the next run ask dnf again, as they should.
 
 Only the answers are reused: `--version` and `repolist` still run, and
-the report - colors, metadata age, overview, `data` message - is built
-anew every time. A reused run says so at the end of the status. The
-answers are kept in `$XYMONTMP/dnf-reuse.<column>` only when the
+the report - colors, metadata age, overview, graph values - is built
+anew every time. The newest installation time from the rpm database
+is saved with the answers: it can only change with that database,
+which `DNF_REUSE_WATCH` covers, so `rpm -qa` runs only when dnf is
+asked. Changes since the beginning of either query invalidate the
+cache, except timestamps on SQLite shared-memory files (`*-shm`).
+A reused run says so at the end of the status. The answers are kept in `$XYMONTMP/dnf-reuse.<column>` only when the
 directory belongs to the running user and is not group- or world-writable.
 A manual run in shared `/tmp` always queries dnf. Only a successful
 query replaces the saved answers, by atomic rename. Set
@@ -252,30 +260,73 @@ interval — the column works as before, only the graphs get gaps. The
 
 ## Graphing (Xymon server setup)
 
-Together with the status, the extension sends a `data` message with
-eight values. It sends none while the update status is unknown or
-incomplete - a dnf command failed, or an enabled repository has no
-cached primary metadata - so the graphs show a gap instead of counts
-that leave a repository out:
+The status ends with the values for the graphs, as `name : value`
+lines inside an HTML comment: invisible on the status page (the page
+source shows them), but read by the Xymon server's NCV parser, which
+`<!-- ncv_end -->` then stops. The text above them sits between
+`<!-- ncv_skipstart -->` and `<!-- ncv_skipend -->`, so none of it
+can end up in an RRD. On the host of the example above:
 
 ```
+<!--
 updates : 20
 security : 12
+other : 8
 critical : 1
 important : 11
 moderate : 6
 low : 1
 unknown : 0
 cves : 24
+pkgcritical : 1
+pkgimportant : 6
+pkgmoderate : 5
+pkglow : 0
+pkgunknown : 0
+reboot : 1
+repos : 7
+repoproblems : 0
+agemin : 0.3
+agemax : 5.9
+maxage : 72
+installage : 3.00
+reused : 0
+runtime : 8
+-->
+<!-- ncv_end -->
 ```
 
-Plain NCV on the server turns them into one `dnf.rrd` per host. The
-needed configuration is shipped as ready-made drop-in files in
-[`server/`](server/) — copy `server/xymonserver.d/dnf.cfg` into the
-server's `xymonserver.d/` and `server/graphs.d/dnf.cfg` into its
-`graphs.d/`, then restart Xymon. On a Debian/Ubuntu Xymon server the
-`my-xymon-extensions-server` package installs both. See
-[server/README.md](server/README.md).
+| Name | Meaning |
+|------|---------|
+| `updates`, `security`, `other` | packages with a pending update: all, with a security advisory, without one |
+| `critical` … `unknown` | pending security advisories ("notices") per severity |
+| `pkgcritical` … `pkgunknown` | packages with a security update, by the worst severity of their advisories |
+| `cves` | distinct CVEs the pending updates fix |
+| `reboot` | 1 while the running kernel is older than an installed kernel security update (left out with `DNF_REBOOT_COLOR=off`) |
+| `repos`, `repoproblems` | enabled repositories; those with missing or stale metadata |
+| `agemin`, `agemax`, `maxage` | hours since the freshest and the oldest repository refresh, and `DNF_MAXAGE` (0 = no limit) |
+| `installage` | days since the last package installation (`rpm -qa`, signing keys excluded) |
+| `reused`, `runtime` | 1 if dnf's answers were reused; seconds the run took |
+
+A value that is not known is left out rather than reported as zero.
+NCV does not write an explicit unknown sample; RRDtool can bridge
+an omitted poll when the next valid update arrives within the
+600-second heartbeat. The update counts need a complete update
+status: they are missing while a dnf command fails or an enabled
+repository has no cached primary metadata (a reboot dnf did report is
+still sent). The repository values, the installation age and the run
+time are sent whenever they are known. A `clear` status (no dnf, or
+dnf5) carries no values.
+
+`SPLITNCV_dnf` on the server writes each value into its own file
+`dnf,<name>.rrd`. The needed configuration is shipped as ready-made
+drop-in files in [`server/`](server/) — copy
+`server/xymonserver.d/dnf.cfg` into the server's `xymonserver.d/` and
+`server/graphs.d/dnf.cfg` into its `graphs.d/`, then restart Xymon. On
+a Debian/Ubuntu Xymon server the `my-xymon-extensions-server` package
+installs both. See [server/README.md](server/README.md) for the
+graphs, and for the change from the single `dnf.rrd` of versions up
+to 0.39.
 
 ## Not covered
 
@@ -344,5 +395,5 @@ DNF_CACHEDIR=/tmp/dnfcache sh <client>/ext/dnf.sh
 
 The column turns yellow, names every repository as too old and the
 missing one as without metadata, marks the result "partial results"
-and sends no `data` message. dnf itself still reads the real cache, so
+and leaves the update counts out of the graph values. dnf itself still reads the real cache, so
 the update lists stay as they are.
