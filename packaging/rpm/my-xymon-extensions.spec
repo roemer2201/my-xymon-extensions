@@ -506,14 +506,14 @@ exit 0
 
 %changelog
 * Fri Dec 18 2026 roemer2201 <r.oliver@web.de> - 0.41.0-1
-- All tasks run every 4 minutes: the client snippets (smart was 10m,
-  opkg 6h, claude 15m, the rest 5m), the server tasks of fritzbox,
-  fritz-wifi and powerline (MAXTIME stays 4m; xymonlaunch never starts
-  a run while the previous one is running) and the cron examples of
-  the standalone runner (*/4, was */10). A value that comes more than
-  600 s after the previous one is unknown to the RRDs, so smart and
-  the standalone hosts had gaps in every graph. The nfsserver-sampler
-  keeps its 1-minute restart check.
+- Tasks run every 4 minutes: the client snippets (smart was 10m, the
+  rest 5m), the server tasks of fritzbox, fritz-wifi and powerline
+  (MAXTIME stays 4m; xymonlaunch never starts a run while the previous
+  one is running) and the cron examples of the standalone runner (*/4,
+  was */10). A value that comes more than 600 s after the previous one
+  is unknown to the RRDs, so smart and the standalone hosts had gaps in
+  every graph. Unchanged: the nfsserver-sampler's 1-minute restart
+  check, opkg (6h) and claude (15m).
 - if_link and systemd graphs: the (total) divides the per-poll counts
   by the 240 s poll interval (was 300 s); totals over periods before
   this release read 25 % high.

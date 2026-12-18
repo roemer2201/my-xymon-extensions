@@ -6065,16 +6065,24 @@ expect_not "${nfssampler}" 'MAXTIME|xymonext' 'nfsserver: no MAXTIME and no wrap
 # Xymon's RRDs store a value as unknown when it comes more than 600 s
 # after the previous one, and xymonlaunch starts a task up to 5 s after
 # its interval: every task runs every 4 minutes, commented-out ones and
-# the cron examples of the standalone runner included. The sampler's
-# INTERVAL only restarts the long-running process. The (total) of the
-# if_link and systemd graphs divides the per-poll counts by those 240 s.
+# the cron examples of the standalone runner included. The (total) of
+# the if_link and systemd graphs divides the per-poll counts by those
+# 240 s. Deliberate exceptions: the sampler's INTERVAL only restarts the
+# long-running process (1m), opkg (6h, the standalone runner's cron
+# drives it on OpenWrt) and claude (15m, no graphs).
 iv_bad=""
 for snip in "$REPO"/packaging/common/clientlaunch.d/*.cfg "$REPO"/extensions/*/server/tasks.d/*.cfg; do
     iv_bad="$iv_bad$(awk -v f="${snip#"$REPO"/}" '/^#?\[/ { s = $0 }
-        /^#?[ \t]+INTERVAL / && s !~ /nfsserver-sampler/ && $NF != "4m" { printf " %s:%s", f, $NF }' "$snip")"
+        /^#?[ \t]+INTERVAL / {
+            want = "4m"
+            if (s ~ /nfsserver-sampler/) want = "1m"
+            else if (s ~ /^#?\[opkg\]$/) want = "6h"
+            else if (s ~ /^#?\[claude\]$/) want = "15m"
+            if ($NF != want) printf " %s:%s", f, $NF
+        }' "$snip")"
 done
-if [ -z "$iv_bad" ] && [ "$(grep -c '^[[:space:]]*INTERVAL 1m$' "$REPO/packaging/common/clientlaunch.d/nfsserver.cfg")" = 1 ]; then
-    echo "ok:   every task runs every 4 minutes (the sampler keeps its 1-minute restart check)"
+if [ -z "$iv_bad" ]; then
+    echo "ok:   every task runs every 4 minutes (sampler 1m, opkg 6h and claude 15m by design)"
 else
     echo "FAIL: task intervals other than 4m:$iv_bad"; FAIL=1
 fi
