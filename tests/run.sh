@@ -5535,8 +5535,8 @@ expect_not "$out" '.' "postinst: silent for actions other than configure"
 # move an edited old file in their install scripts (the deb uses
 # mv_conffile). Each script is run here against a fake root.
 echo "--- config migration ---"
-# libvirt has no pre-0.20.0 config to migrate.
-sed -n '/\/libvirt\.cfg$/d; /\/nfsserver\.cfg$/d; s|^/etc/xymon/my-xymon-extensions/\(.*\)\.cfg$|\1|p' "$TMP/client-etc" \
+# libvirt, nfsserver and nfsclient have no pre-0.20.0 config to migrate.
+sed -n '/\/libvirt\.cfg$/d; /\/nfsserver\.cfg$/d; /\/nfsclient\.cfg$/d; s|^/etc/xymon/my-xymon-extensions/\(.*\)\.cfg$|\1|p' "$TMP/client-etc" \
     | sort > "$TMP/cfg-names"
 cfglist() { # cfglist FILE - config names of every "for cfg in" loop in FILE
     awk '/for cfg in/ { on = 1; sub(/.*for cfg in/, "") }
@@ -6181,6 +6181,7 @@ expect "$(libvirt_metric "${output}" vm-running_read)" '^U$' 'libvirt: stopped V
 # Cross-extension failure and collision regressions.
 if ! sh "$TESTDIR/nfsserver/run.sh"; then FAIL=1; fi
 if ! sh "$TESTDIR/nfsserver/sampler.sh"; then FAIL=1; fi
+if ! sh "$TESTDIR/nfsclient/run.sh"; then FAIL=1; fi
 if ! sh "$TESTDIR/review/run.sh"; then FAIL=1; fi
 
 # The server-only collectors have their own isolated replay tests.

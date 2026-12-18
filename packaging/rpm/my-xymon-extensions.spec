@@ -92,6 +92,12 @@ Included extensions:
   RPC-over-RDMA counters. Ships disabled. On kernels before 5.12 (EL8),
   whose nfsd byte counters are 32 bit, an optional sampler task reads
   them every second and counts their wraps for the throughput graph.
+* nfsclient - Linux NFS client statistics from /proc/self/mountstats,
+  without root rights: per mount and per NFS operation the calls,
+  round trip and total time per call, errors, retransmissions and
+  timeouts, READ/WRITE throughput and size, and per server connection
+  the requests in flight and reconnects; red for a missing required
+  mount. Ships disabled.
 * xymonext - what the extensions above cost this host: wall clock
   time, CPU time and the number of bytes each test sends to the
   Xymon server, measured on every run and reported in one
@@ -204,10 +210,14 @@ chmod 0644 "$dnfsnippet"
 %{xymonhome}/ext/nfsserver.sh
 %{xymonhome}/ext/nfsserver.awk
 %{xymonhome}/ext/nfsserver-sampler.sh
+%{xymonhome}/ext/nfsclient.sh
+%{xymonhome}/ext/nfsclient.awk
 %config(noreplace) %{xymonhome}/etc/my-xymon-extensions/libvirt.cfg
 %config(noreplace) %{xymonhome}/etc/my-xymon-extensions/nfsserver.cfg
 %config(noreplace) %{xymonhome}/etc/clientlaunch.d/libvirt.cfg
 %config(noreplace) %{xymonhome}/etc/clientlaunch.d/nfsserver.cfg
+%config(noreplace) %{xymonhome}/etc/my-xymon-extensions/nfsclient.cfg
+%config(noreplace) %{xymonhome}/etc/clientlaunch.d/nfsclient.cfg
 %{xymonhome}/ext/xymonext.sh
 %{xymonhome}/ext/xymonext-send.sh
 %config(noreplace) %{xymonhome}/etc/my-xymon-extensions/xymonext.cfg
@@ -334,6 +344,9 @@ On a Linux kernel NFS server, remove DISABLED from [nfsserver] in
  %{xymonhome}/etc/clientlaunch.d/nfsserver.cfg. Both tasks ship disabled.
  Enable [nfsserver-sampler] in the same file only on kernels before 5.12
  to collect global byte rates. Linux 5.12 and later supplies them directly.
+On an NFS client, remove DISABLED from [nfsclient] in
+ %{xymonhome}/etc/clientlaunch.d/nfsclient.cfg. With many (auto)mounts,
+ select them with NFSCLIENT_MOUNTS in my-xymon-extensions/nfsclient.cfg.
 
 The "bcache" extension ships disabled: on a host with bcache devices,
  uncomment the task in %{xymonhome}/etc/clientlaunch.d/bcache.cfg. It needs
@@ -505,6 +518,19 @@ done
 exit 0
 
 %changelog
+* Fri Dec 18 2026 roemer2201 <r.oliver@web.de> - 0.42.0-1
+- nfsclient: new extension, Linux NFS client statistics from
+  /proc/self/mountstats without root rights: per mount and per NFS
+  operation used since the mount the calls, round trip, queue and total
+  time per call, errors, retransmissions and timeouts; READ/WRITE
+  throughput and size; bytes of applications against bytes from the
+  server; per server connection, counted once, the sends, requests in
+  flight, backlog and reconnects. Native trends messages, graphs per
+  operation on the status page and all operations on the trends page.
+  Red for a missing required mount, yellow for retransmissions,
+  timeouts, reconnects or a READ/WRITE time limit. The task ships
+  disabled.
+
 * Fri Dec 18 2026 roemer2201 <r.oliver@web.de> - 0.41.0-1
 - Tasks run every 4 minutes: the client snippets (smart was 10m, the
   rest 5m), the server tasks of fritzbox, fritz-wifi and powerline

@@ -25,6 +25,7 @@ done
 cat <<'EOF'
 The [nfsserver] and [nfsserver-sampler] tasks ship disabled. Leave both
 disabled on FreeBSD. The check reports clear here. The byte sampler is
-only for Linux kernels before 5.12.
+only for Linux kernels before 5.12. The same holds for [nfsclient],
+which reads the Linux-only /proc/self/mountstats.
 EOF
 exit 0
