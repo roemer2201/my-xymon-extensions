@@ -66,7 +66,7 @@ rocky8_6, rocky8_8, rocky8_10):
 
 * The "io" byte counters in /proc/net/rpc/nfsd are 32 bit (`unsigned int
   io_read, io_write` in fs/nfsd/stats.h) and wrap at 4 GiB. No counter
-  records the wraps. At 13.65 MiB/s a five-minute interval transfers a full counter range.
+  records the wraps. At 17.07 MiB/s a four-minute interval transfers a full counter range.
   A decreasing counter produces an unknown sample; an increase after a
   full counter cycle can silently understate throughput.
 * They are increased with a plain `+=` on a global variable
@@ -126,7 +126,7 @@ same nfsserver.cfg and needs no other rights than nfsserver.sh.
 * An interval is ambiguous when one more wrap would have fitted into it at
   SAMPLER_MAX_GBIT (default 25, per direction, the sum of all links that
   carry NFS), or when it counted faster than that plus 10 %. Such an
-  interval makes the nfsserver byte rate of its five-minute window
+  interval makes the nfsserver byte rate of its four-minute window
   unknown; nothing is guessed. At 25 Gbit/s a 1 s sample may be about
   0.36 s late, a 0.5 s sample about 0.86 s (2^32 bytes take 1.37 s; the
   bound counts from the opening timestamp of one sample to the closing

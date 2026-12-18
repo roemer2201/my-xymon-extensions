@@ -35,8 +35,9 @@ config and restarts nothing.
    missing.
 5. Preview as xymon, read-only (sends nothing, keeps the state):
    `xymoncmd --env=/etc/xymon/xymonserver.cfg /usr/lib/xymon/server/ext/powerline.sh --config /etc/xymon/my-xymon-extensions-server/powerline.cfg --set POWERLINE_ENABLED=1 --set POWERLINE_SILENT=0 --verbose --dry-run`
-6. Set POWERLINE_ENABLED=1. The task runs every 5 minutes (MAXTIME 4m,
-   status lifetime 15 minutes); flock prevents overlapping runs. Errors go to
+6. Set POWERLINE_ENABLED=1. The task runs every 4 minutes (MAXTIME 4m
+   as well: xymonlaunch starts the next run only when the previous one
+   has ended; status lifetime 15 minutes); flock prevents overlapping runs. Errors go to
    $XYMONSERVERLOGS/powerline.log and syslog (tag `powerline`).
 
 Precedence: CLI > exported environment > config file > defaults. The config

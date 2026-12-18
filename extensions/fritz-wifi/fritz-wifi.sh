@@ -290,7 +290,7 @@ flock -n 9 || { log debug 'Another fritz-wifi run holds the lock'; exit 0; }
 work=$(mktemp -d "${FRITZ_WIFI_STATE_DIR}/run.XXXXXX") || fail 'Cannot create temporary directory'
 poll_deadline=$(($(date +%s) + FRITZ_WIFI_RUN_BUDGET))
 
-# Start jitter: fritz-wifi.sh and fritzbox.sh start on the same 5-minute
+# Start jitter: fritz-wifi.sh and fritzbox.sh start on the same 4-minute
 # schedule and may ask the same device; a random pause of
 # 0..START_JITTER seconds spreads their TR-064 sessions. It counts
 # against the run budget. /dev/urandom, not awk's srand(): two runs

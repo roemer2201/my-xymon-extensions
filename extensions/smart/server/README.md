@@ -100,7 +100,7 @@ placeholder described above:
 - The RRD files are only created by the first `data` message that
   arrives *after* the restart.
 - rrdtool needs at least two updates before it can draw a line; the
-  client reports every 5 minutes.
+  client reports every 4 minutes.
 - `xymond_rrd` caches updates before writing them to disk.
 
 If the graphs are still blank after that, check in this order: the

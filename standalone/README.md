@@ -30,7 +30,10 @@ how much CPU it burns and how many bytes it sends, and reports that in
 the `xymonext` column. The measured extension still runs unmodified;
 `XYMONEXT_ENABLE="no"` in `standalone.cfg` turns the measuring off.
 
-Scheduling is plain cron (`crontab.example`); no daemon needed.
+Scheduling is plain cron (`crontab.example`); no daemon needed. The
+runner uses `flock`, installed as a package dependency on OpenWrt, to
+skip an invocation while another run for the same installation is
+active. A slow check can still delay the other checks in its batch.
 
 ## Installation on OpenWrt / TurrisOS
 
@@ -60,6 +63,10 @@ old files after it has already deleted them as obsolete. Both messages
 are harmless; nothing is lost.
 
 ### Manual (three files + extension)
+
+Install `flock` on the router (e.g. `opkg install flock` on OpenWrt)
+so cron and manual invocations cannot overlap. Without it the runner
+still works, but the scheduler must prevent concurrent runs.
 
 ```sh
 DEST=/usr/lib/xymon-standalone
@@ -96,11 +103,12 @@ scp standalone/standalone.cfg root@router:/etc/xymon-standalone/
    `crontab.example`):
 
    ```
-   */10 * * * * /usr/lib/xymon-standalone/xymon-run.sh all
+   */4 * * * * /usr/lib/xymon-standalone/xymon-run.sh all
    ```
 
-   then `/etc/init.d/cron restart`. Keep the interval below 30
-   minutes or the column turns purple (stale).
+   then `/etc/init.d/cron restart`. The usual RRD heartbeat is 10
+   minutes; a longer gap between reports can leave holes in a graph.
+   The status column normally turns purple after 30 minutes.
 
 Run logs go to `$XYMONTMP` (default `/tmp`, a RAM disk on OpenWrt) as
 `<extension>.log`.
@@ -131,8 +139,8 @@ Run logs go to `$XYMONTMP` (default `/tmp`, a RAM disk on OpenWrt) as
   the link state changes of the router's physical Ethernet ports
   (including the individual DSA switch ports, e.g. `lan0`..`lan4` on
   a Turris Omnia). It stays green unless you configure thresholds -
-  see `extensions/if_link/README.md`. Keep the cron interval stable,
-  since the metric is "changes since the previous poll".
+  see `extensions/if_link/README.md`. The graph uses the actual time
+  between samples; alert thresholds still count changes per poll.
 - The `lxc` extension is in the default `TESTS` list: on a router
   running LXC containers (`opkg install lxc lxc-info`) it reports
   which containers exist, which of them are supposed to run — taken

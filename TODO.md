@@ -1,25 +1,5 @@
 # Open work
 
-## SMART polling interval
-
-The [shipped task](packaging/common/clientlaunch.d/smart.cfg) runs every
-10 minutes, exactly the 600-second heartbeat of the split-NCV RRDs.
-Scheduler delays can push consecutive samples over the heartbeat and
-leave gaps across all disks. Compare the planned 9-minute trial with a
-5-minute interval before choosing a new default. If the default changes,
-update the [SMART documentation](extensions/smart/README.md) and note in
-the changelog that upgrades preserve locally edited task files, so those
-hosts keep the old interval.
-
-The standalone runner's example schedule
-([crontab.example](standalone/crontab.example), also shown in the
-[standalone README](standalone/README.md) and
-[opkg setup instructions](packaging/opkg/postinst)) runs the extensions
-selected by `TESTS` every 10 minutes, including SMART by default. Even
-if cron starts on time, varying runtimes can push SMART samples past the
-heartbeat. Check the graphs on OpenWrt/TurrisOS separately: changing the
-Xymon client task interval does not change an installed crontab.
-
 ## Maintainer decisions
 
 - **License:** Choose a license, then update the

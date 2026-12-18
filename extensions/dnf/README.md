@@ -120,7 +120,7 @@ metadata has expired **or expires within that period**
 ```
 delay  <=  mirror sync  +  metadata_expire of the repository
            +  timer slack (up to ~2 h: 1 h inactive + 60 min random)
-           +  the poll interval of this test (5 min)
+           +  the poll interval of this test (4 min)
 ```
 
 Often it is less, because a repository is refreshed up to
@@ -207,9 +207,10 @@ See the shipped [dnf.cfg](dnf.cfg).
 
 ## Poll interval and cost
 
-The task runs every 5 minutes, like the `apt` and `yum` checks of
-hobbit-plugins. That is what the graphs need: Xymon's RRD files expect
-a value at least every 10 minutes, a longer interval leaves gaps.
+The task runs every 4 minutes by default.
+That is what the graphs need: Xymon's RRD files take a value as
+unknown when it comes more than 10 minutes after the previous one, so
+a longer interval leaves gaps.
 
 A run that asks dnf starts it three times while nothing is pending
 (`--version`, `repolist`, `check-update`) and six times while updates

@@ -29,8 +29,9 @@
 #   $STANDALONE_CFG, /etc/xymon-standalone/standalone.cfg,
 #   /etc/xymon-standalone.cfg (legacy), $XYMONHOME/etc/standalone.cfg
 #
-# Typically driven by cron - see crontab.example.
-# Version: 1.0.1 (2026-10-18)
+# Typically driven by cron - see crontab.example. When flock is available,
+# serialize runs for the same installation, including dry runs.
+# Version: 1.1.0 (2026-12-18)
 set -u
 
 BASEDIR=$(cd "$(dirname "$0")" && pwd) || exit 1
@@ -74,6 +75,17 @@ done
 if [ -n "$CFG" ]; then
     # shellcheck disable=SC1090  # user config, sourced on purpose
     . "$CFG"
+fi
+
+# Cron can start another invocation before a slow batch ends. Lock the
+# installation directory itself: all invocations share it, and there is
+# no file to create or remove on a read-only or shared temporary path.
+if command -v flock >/dev/null 2>&1; then
+    exec 9< "${XYMONHOME}" || exit 1
+    if ! flock -n 9; then
+        printf '%s: could not lock %s; skipping this run\n' "$0" "${XYMONHOME}" >&2
+        exit 1
+    fi
 fi
 
 if [ -z "$MACHINEDOTS" ]; then

@@ -2612,6 +2612,25 @@ expect "$out" '^status testhost\.wlan green ' \
 unset WIFI_CFG
 
 # ----------------------------------------------------------------------
+# Give the two rate collectors exact poll intervals, independent of
+# wall-clock changes and command execution time.
+POLL_CLOCK="${TMP}/poll-clock"
+POLL_ORIG_PATH="${PATH}"
+export XYMON_TEST_DATE
+XYMON_TEST_DATE=$(command -v date)
+mkdir -p "${POLL_CLOCK}"
+cat > "${POLL_CLOCK}/date" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = +%s ]; then
+    printf '%s\n' "${XYMON_TEST_NOW}"
+else
+    exec "${XYMON_TEST_DATE}" "$@"
+fi
+EOF
+chmod +x "${POLL_CLOCK}/date"
+export XYMON_TEST_NOW=1800000000
+PATH="${POLL_CLOCK}:${PATH}"
+
 echo "--- if_link ---"
 # The fake sysfs tree mirrors a Turris Omnia (mvebu, DSA switch ports
 # lan0..lan4, unused SFP eth0 administratively down) plus a wireless
@@ -2667,7 +2686,7 @@ fi
 # backwards (reboot). Every run below rewrites this state first - the
 # extension replaces it with the current counters on each poll.
 link_prev_state() {
-    lps_t0=$(($(date +%s) - 300))
+    lps_t0=$(($(date +%s) - ${1:-300}))
     {
         printf 'IF eth0 %s 0\n'   "$lps_t0"
         printf 'IF eth1 %s 1\n'   "$lps_t0"
@@ -2689,15 +2708,13 @@ expect "$out" '^status testhost\.if_link green ' \
 expect "$out" 'if_link: 4 link change\(s\) on 1 of 9 interface\(s\)' \
     "summary counts the changes and the affected interfaces"
 expect "$out" '^data testhost\.if_link$' "data message for the RRDs is sent"
-expect "$out" '^changes_lan0 : 4$' \
+expect "$out" '^changes_lan0 : 4\.000000$' \
     "delta of the kernel counter reaches the RRD"
-expect "$out" '^changes_lan1 : 0$' \
+expect "$out" '^changes_lan1 : 0\.000000$' \
     "a stable port reports zero, so the graph has a value"
 expect "$out" 'changes=\+4  total=8' \
     "status shows delta and cumulative counter (key=value style)"
-# 300 or 301: the fixture timestamp and the extension read the clock a
-# moment apart, so a second boundary in between must not fail the test.
-expect "$out" '\(30[01] s ago\)' "footer names the age of the previous poll"
+expect "$out" '\(300 s ago\)' "footer names the age of the previous poll"
 expect_not "$out" '^changes_[a-z0-9_]* : -' \
     "no negative value ever reaches the RRD"
 expect "$out" 'lan3 .*changes=n/a\(counter reset\)' \
@@ -2711,10 +2728,24 @@ expect_not "$out" '^changes_(lo|br_lan|docker0|phy0_ap0) : ' \
 # must be fenced off - otherwise every "link=up" would become an RRD
 # dataset of its own.
 view=$(ncv_view "$out")
-expect "$view" '^changes_lan0 : 4$' \
+expect "$view" '^changes_lan0 : 4\.000000$' \
     "the data message stays visible to the server's parser"
 expect_not "$view" '=' \
     "no '=' line reaches the NCV parser (display lines are fenced off)"
+
+# The graph sees a rate; the alert sees the four observed changes.
+link_prev_state 240
+# shellcheck disable=SC2086
+out=$(IF_LINK_RED=5 $TESTSH "$REPO/extensions/if_link/if_link.sh")
+expect "$out" '^changes_lan0 : 5\.000000$' "four-minute link count is normalized for the graph"
+expect "$out" '^status testhost\.if_link green .*4 link change' "alert uses the observed count, not the normalized rate"
+
+for elapsed in 0 -60 601; do
+    link_prev_state "${elapsed}"
+    # shellcheck disable=SC2086
+    out=$($TESTSH "$REPO/extensions/if_link/if_link.sh")
+    expect_not "$out" '^data testhost\.if_link$' "if_link sends no graph rate for ${elapsed}s"
+done
 
 # Thresholds: global yellow, per-interface red, and an override that
 # switches alerting off again for a single port
@@ -2775,7 +2806,7 @@ T0=$(($(date +%s) - 300))
 printf 'IF phy0-ap0 %s 0\n' "$T0" > "$LINKSTATE"
 # shellcheck disable=SC2086
 out=$(IF_LINK_WIRELESS=yes $TESTSH "$REPO/extensions/if_link/if_link.sh")
-expect "$out" '^changes_phy0_ap0 : 2$' \
+expect "$out" '^changes_phy0_ap0 : 2\.000000$' \
     "NCV names are sanitized (no raw interface names with dashes)"
 expect_not "$out" 'phy0-ap0 :' "no unsanitized metric name in the data message"
 
@@ -2802,7 +2833,8 @@ expect "$out" '^status testhost\.iflink green ' \
     "column name is overridable via IF_LINK_COLUMN"
 
 rm -f "$LINKSTATE"
-unset IF_LINK_CFG FAKESYSNET_LINK
+PATH="${POLL_ORIG_PATH}"
+unset IF_LINK_CFG FAKESYSNET_LINK XYMON_TEST_NOW
 
 # ----------------------------------------------------------------------
 echo "--- lxc ---"
@@ -3071,9 +3103,18 @@ rm -rf "$FAKESYSTEMCTL_DIR" "$SYSDSTATE"
 cp -r "$TESTDIR/systemd/data" "$FAKESYSTEMCTL_DIR"
 mkdir -p "$FAKESYSD_RUNDIR"
 
+# Advance from the last successful snapshot by one poll (300s by default).
+sysd_poll_time() {
+    sysd_prev=1800000000
+    if [ -r "${SYSDSTATE}" ]; then
+        sysd_prev=$(awk '$1 == "T" { print $2; exit }' "${SYSDSTATE}")
+    fi
+    printf '%s\n' "$((sysd_prev + ${1:-300}))"
+}
 sysd_run() {
     # shellcheck disable=SC2086  # TESTSH may be multi-word ("busybox sh")
-    $TESTSH "$REPO/extensions/systemd/systemd.sh"
+    PATH="${POLL_CLOCK}:${PATH}" XYMON_TEST_NOW="$(sysd_poll_time "${1:-300}")" \
+        $TESTSH "$REPO/extensions/systemd/systemd.sh"
 }
 # sysd_status <output> -> the status message only, without a following
 # "data" message
@@ -3083,7 +3124,7 @@ sysd_status() {
 # sysd_age <unit> <seconds> -- pretend the last restart of <unit> was
 # seen <seconds> ago (rewrites the state file)
 sysd_age() {
-    awk -v u="$1" -v t="$(( $(date +%s) - $2 ))" \
+    awk -v u="$1" -v t="$(( $(sysd_poll_time) - $2 ))" \
         '($1 == "R" || $1 == "H") && $2 == u { $4 = t } { print }' "$SYSDSTATE" \
         > "$SYSDSTATE.new" && mv "$SYSDSTATE.new" "$SYSDSTATE"
 }
@@ -3115,13 +3156,13 @@ expect_not "$(cat "$SYSDSTATE" 2>/dev/null)" 'plymouth|\.mount|\.timer' \
 
 # Second poll: slurmd restarted three more times
 printf 'slurmd.service 5\n' > "$FAKESYSTEMCTL_DIR/nrestarts"
-out=$(sysd_run)
+out=$(sysd_run 240)
 expect "$out" '^&yellow slurmd\.service  3 restart\(s\), the last one 0 min ago \(NRestarts=5\)$' \
     "an automatic restart since the previous poll is listed in yellow"
 expect "$out" ', 1 service\(s\) restarted$' "summary counts the restarted services"
 expect "$out" '^data testhost\.systemd$' "data message for the RRD is sent from the second poll on"
 expect "$out" '^failed : 3$' "data: number of failed units"
-expect "$out" '^restarts : 3$' "data: restarts since the previous poll"
+expect "$out" '^restarts : 3\.750000$' "three restarts in four minutes on the five-minute graph scale"
 expect_not "$(ncv_view "$(sysd_status "$out")")" '.' \
     "the status message itself carries nothing the NCV parser would graph"
 
@@ -3131,7 +3172,7 @@ out=$(sysd_run)
 expect "$out" '^status testhost\.systemd yellow ' \
     "the restart color is held at the next poll (default 30 min)"
 expect "$out" 'slurmd\.service  3 restart\(s\)' "the held restart stays listed"
-expect "$out" '^restarts : 0$' "a held restart is not counted again in the graph"
+expect "$out" '^restarts : 0\.000000$' "a held restart is not counted again in the graph"
 expect "$out" '^failed : 0$' "ignored failed units are not graphed"
 expect "$out" 'degraded, 0 failed unit\(s\) \(\+3 ignored\)' \
     "summary mentions the ignored units"
@@ -3162,7 +3203,7 @@ expect "$out" '^status testhost\.systemd green ' \
 sysd_age slurmd.service 1900
 printf 'slurmd.service 1\n' > "$FAKESYSTEMCTL_DIR/nrestarts"
 out=$(sysd_run)
-expect "$out" '^restarts : 1$' \
+expect "$out" '^restarts : 1\.000000$' \
     "a counter below the previous value counts as reset, its value as new restarts"
 expect "$out" 'slurmd\.service  1 restart\(s\)' \
     "the hold window starts over after an expired one"
@@ -3172,14 +3213,14 @@ out=$(SYSD_RESTART_COLOR=green sysd_run)
 expect "$out" '^status testhost\.systemd green ' "SYSD_RESTART_COLOR=green never alarms"
 expect "$out" '^&green slurmd\.service  4 restart\(s\)' \
     "... but restarts within the hold time add up and stay listed"
-expect "$out" '^restarts : 3$' "... and are still graphed"
+expect "$out" '^restarts : 3\.000000$' "... and are still graphed"
 
 printf 'slurmd.service 6\n' > "$FAKESYSTEMCTL_DIR/nrestarts"
 out=$(SYSD_RESTART_IGNORE="slurm*" sysd_run)
 expect "$out" '^status testhost\.systemd green ' "SYSD_RESTART_IGNORE suppresses the alarm"
 expect "$out" '^&clear slurmd\.service  6 restart\(s\) - ignored' \
     "an ignored restart is still listed"
-expect "$out" '^restarts : 0$' "an ignored restart is not graphed"
+expect "$out" '^restarts : 0\.000000$' "an ignored restart is not graphed"
 
 # A service that appeared since the previous poll: all its restarts are new
 printf 'newd.service loaded active running New daemon\n' >> "$FAKESYSTEMCTL_DIR/units.txt"
@@ -3272,7 +3313,7 @@ expect "${out}" '^status testhost\.systemd yellow ' \
     "an unloaded unit keeps the restart color during the hold"
 expect "${out}" '^&yellow slurmd\.service  1 restart\(s\)' \
     "an unloaded unit keeps its detected restart in the report"
-expect "${out}" '^restarts : 0$' "an unloaded held event is not graphed twice"
+expect "${out}" '^restarts : 0\.000000$' "an unloaded held event is not graphed twice"
 expect "$(cat "${SYSDSTATE}")" '^H slurmd\.service 3 [0-9]+ 1$' \
     "unloaded unit keeps its event without retaining the old baseline"
 out=$(sysd_run)
@@ -3281,14 +3322,14 @@ expect "${out}" '^&yellow slurmd\.service  1 restart\(s\)' \
 cp "${TESTDIR}/systemd/data/units.txt" "${FAKESYSTEMCTL_DIR}/units.txt"
 printf 'slurmd.service 1\n' > "${FAKESYSTEMCTL_DIR}/nrestarts"
 out=$(sysd_run)
-expect "${out}" '^restarts : 1$' "a reloaded unit starts a new counter baseline"
+expect "${out}" '^restarts : 1\.000000$' "a reloaded unit starts a new counter baseline"
 expect "${out}" '^&yellow slurmd\.service  2 restart\(s\)' \
     "a reloaded unit adds new restarts to the held event"
 : > "${FAKESYSTEMCTL_DIR}/units.txt"
 out=$(sysd_run)
 expect "${out}" '^status testhost\.systemd yellow ' \
     "the hold survives a snapshot with no loaded services at all"
-expect "${out}" '^restarts : 0$' "an empty service snapshot graphs no new restarts"
+expect "${out}" '^restarts : 0\.000000$' "an empty service snapshot graphs no new restarts"
 sysd_age slurmd.service 1900
 out=$(sysd_run)
 expect "${out}" '^status testhost\.systemd green ' \
@@ -3330,7 +3371,7 @@ expect_not "${out}" 'slurmd' "held alarms still expire during query failures"
 rm -f "${FAKESYSTEMCTL_DIR}/show.fail"
 printf 'slurmd.service 5\n' > "${FAKESYSTEMCTL_DIR}/nrestarts"
 out=$(sysd_run)
-expect "${out}" '^restarts : 2$' \
+expect "${out}" '^restarts : 2\.000000$' \
     "recovery counts restarts since the last successful query"
 rm -f "${SYSDSTATE}"
 : > "${FAKESYSTEMCTL_DIR}/show.fail"
@@ -3346,6 +3387,15 @@ fi
 rm -f "${FAKESYSTEMCTL_DIR}/show.fail" "${SYSDSTATE}.saved"
 unset SYSD_IGNORE
 echo degraded > "${FAKESYSTEMCTL_DIR}/state"
+
+# A bad clock interval or a missed polling window must not create
+# a fake rate or an RRD containing only the failed-unit dataset.
+sysd_run >/dev/null
+for elapsed in 0 -60 601; do
+    out=$(sysd_run "${elapsed}")
+    expect "$out" '^status testhost\.systemd red ' "systemd still reports status for ${elapsed}s"
+    expect_not "$out" '^data testhost\.systemd$' "systemd sends neither graph metric for ${elapsed}s"
+done
 
 # systemd older than 235: no NRestarts, no restart check and no graph
 rm -f "$SYSDSTATE"
@@ -3374,7 +3424,7 @@ out=$(SYSD_COLUMN=svc sysd_run)
 expect "$out" '^status testhost\.svc ' "column name is overridable via SYSD_COLUMN"
 
 rm -rf "$FAKESYSTEMCTL_DIR" "$FAKESYSD_RUNDIR" "$SYSDSTATE"
-unset SYSD_CFG FAKESYSTEMCTL FAKESYSD_RUNDIR FAKESYSTEMCTL_DIR
+unset SYSD_CFG FAKESYSTEMCTL FAKESYSD_RUNDIR FAKESYSTEMCTL_DIR XYMON_TEST_DATE
 
 # ----------------------------------------------------------------------
 echo "--- bcache ---"
@@ -4681,6 +4731,29 @@ expect_not "$captured" '^status turris,example,org\.(smart|mem|disk|opkg|lxc) ' 
 PATH="$SBIN:$PATH" $TESTSH "$STAGE/xymon-run.sh" memory
 expect "$(cat "$NC_CAPTURE")" '^status turris,example,org\.mem ' \
     "explicit extension runs regardless of TESTS"
+
+# Hold the same lock as a slow scheduled run, without waiting for cron.
+if command -v flock >/dev/null 2>&1; then
+    : > "${NC_CAPTURE}"
+    if (
+        flock -n 9 || exit 2
+        # shellcheck disable=SC2086
+        PATH="${SBIN}:${PATH}" $TESTSH "${STAGE}/xymon-run.sh" all 9<&-
+        # Keep the holder alive; do not let the shell exec the last command.
+        lock_rc=$?
+        exit "${lock_rc}"
+    ) 9< "${STAGE}" > "${TMP}/standalone-overlap" 2>&1; then
+        echo "FAIL: a second standalone batch should be skipped"
+        FAIL=1
+    fi
+    expect "$(cat "${TMP}/standalone-overlap")" 'could not lock .*skipping this run' \
+        "standalone runner detects an overlapping batch"
+    expect_not "$(cat "${NC_CAPTURE}")" '.' "overlapping batch sends no data"
+    # shellcheck disable=SC2086
+    PATH="${SBIN}:${PATH}" $TESTSH "${STAGE}/xymon-run.sh" memory || FAIL=1
+    expect "$(cat "${NC_CAPTURE}")" '^status turris,example,org\.mem ' \
+        "the next invocation runs after the lock is released"
+fi
 
 # A TESTS entry without an installed script -> error
 cat >> "$STAGE/etc/standalone.cfg" <<EOF
@@ -6062,6 +6135,36 @@ expect "$(grep -c '^[[:space:]]*DISABLED$' "${nfssnippet}")" '^2$' 'nfsserver: b
 # shellcheck disable=SC2016 # the literal $XYMONCLIENTHOME of the snippet
 expect "${nfssampler}" '^[[:space:]]+CMD \$XYMONCLIENTHOME/ext/nfsserver-sampler\.sh$' 'nfsserver: the sampler task runs the sampler directly'
 expect_not "${nfssampler}" 'MAXTIME|xymonext' 'nfsserver: no MAXTIME and no wrapper for the long-running sampler'
+# Xymon's RRDs store a value as unknown when it comes more than 600 s
+# after the previous one, and xymonlaunch starts a task up to 5 s after
+# its interval: every task runs every 4 minutes, commented-out ones and
+# the cron examples of the standalone runner included. Deliberate
+# exceptions: the sampler's INTERVAL only restarts the
+# long-running process (1m), opkg (6h, the standalone runner's cron
+# drives it on OpenWrt) and claude (15m, no graphs).
+iv_bad=""
+for snip in "$REPO"/packaging/common/clientlaunch.d/*.cfg "$REPO"/extensions/*/server/tasks.d/*.cfg; do
+    iv_bad="$iv_bad$(awk -v f="${snip#"$REPO"/}" '/^#?\[/ { s = $0 }
+        /^#?[ \t]+INTERVAL / {
+            want = "4m"
+            if (s ~ /nfsserver-sampler/) want = "1m"
+            else if (s ~ /^#?\[opkg\]$/) want = "6h"
+            else if (s ~ /^#?\[claude\]$/) want = "15m"
+            if ($NF != want) printf " %s:%s", f, $NF
+        }' "$snip")"
+done
+if [ -z "$iv_bad" ]; then
+    echo "ok:   every task runs every 4 minutes (sampler 1m, opkg 6h and claude 15m by design)"
+else
+    echo "FAIL: task intervals other than 4m:$iv_bad"; FAIL=1
+fi
+cron_bad=$(grep -rhn '^[#[:space:]]*\*/[0-9]* \* \* \* \*' "$REPO/standalone" "$REPO/extensions" "$REPO/packaging/opkg/postinst" |
+    grep -v '\*/4 \* \* \* \*' || true)
+if [ -z "$cron_bad" ]; then
+    echo "ok:   every cron example of the standalone runner runs every 4 minutes"
+else
+    echo "FAIL: cron examples with another interval: $cron_bad"; FAIL=1
+fi
 if [ -x "${PKGSTAGE}/ext/nfsserver-sampler.sh" ]; then
     echo "ok:   nfsserver: the sampler is installed executable"
 else

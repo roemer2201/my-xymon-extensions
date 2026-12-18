@@ -9,7 +9,7 @@ restarts : 1
 ```
 
 `failed` is the number of failed units right now, `restarts` the
-number of automatic service restarts since the previous poll. The
+automatic service restart rate expressed as restarts per five minutes. The
 Xymon server turns them into one `systemd.rrd` per host with two
 datasets, via plain **NCV** (a fixed set of metrics — no split-NCV
 needed). This is a one-time setup on the Xymon server host.
@@ -35,7 +35,7 @@ GRAPHS+=",systemd"
 GRAPHS_systemd="systemd"
 ```
 
-Both are gauges: the extension computes the restarts per poll itself.
+Both are gauges: the extension computes the restart rate itself.
 
 ## 2. rrddefinitions.d/systemd.cfg
 
@@ -83,10 +83,14 @@ cp graphs.d/systemd.cfg /etc/xymon/graphs.d/
 One graph, `[systemd]`, with two lines drawn from the MAX archives:
 
 - **Failed units** — with current and maximum value.
-- **Restarts per poll** — with its peak and the exact number of
-  restarts in the shown window as `(total)`, integrated from the
-  AVERAGE archive. That figure is exact as long as the poll interval
-  equals the RRD step of 300 s, i.e. keep the task at `INTERVAL 5m`.
+- **Restarts per 5 min** — with its peak and an estimate of the
+  restart count in the graph window as `(total)`. The client scales
+  the count by the actual sample duration, so the same graph works
+  with four-minute, five-minute and irregular polls. It integrates
+  the rate from the AVERAGE archive. Historical data from the old
+  five-minute default uses the same scale, so existing RRDs can stay
+  in place. Window boundaries, missing updates and already consolidated
+  data can affect the total.
 
 Without MAX archives rrdtool silently falls back to AVERAGE, so the
 graph renders either way.

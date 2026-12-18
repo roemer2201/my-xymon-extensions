@@ -135,11 +135,10 @@ xymond_rrd log for a warning about the directory).
 
 ## Why the graph showed 0.4
 
-The extension only ever sends whole numbers, and none of this is a bug
-in it — the fractions are produced by RRDtool, by two independent
-mechanisms. Both were reproduced with rrdtool directly, feeding a
-24-hour series of integer polls with a single 2-change flap into a
-Xymon-shaped RRD:
+Even when a poll yields a whole number, RRDtool can store and draw
+fractions. Both effects below were reproduced with a 24-hour series
+of five-minute polls and a single two-change flap in a Xymon-shaped
+RRD:
 
 - **Step normalization.** RRDtool aligns its 5-minute grid to the epoch,
   not to your poll times. A poll that sits at a fixed offset inside that
@@ -162,24 +161,23 @@ to do. Steps 2–3 fix the second mechanism and work around the first:
 |---|---|---|
 | line in a 5-day graph | 0.39 (AVERAGE) | 1.33 (MAX) |
 | line in a 40-day graph | 0.07 (AVERAGE) | 1.33 (MAX) |
-| exact event count | not shown | `(total)`, exact |
+| estimated event count | not shown | `(total)` |
 
-The MAX archives stop the dilution, so a flap keeps the same visible
-height in every time range. They do not make the per-slot values whole
-numbers — 1.33 stays 1.33 — which is why the graph also prints
-`(total)`: the per-poll counts integrated back into an event count over
-the shown window. That figure is resolution independent and came out
-exactly 3 for the 3 changes in the test series. It is exact as long as
-the poll interval equals the RRD step of 300 s; with an interval that
-varies from poll to poll the gauge holds its level for the wrong length
-of time and the total drifts (2.84 instead of 3 in a run with ±40 s of
-jitter).
+The MAX archives keep a flap visible at longer time ranges. The graph
+uses the AVERAGE archive for `(total)`: it divides the stored rate
+(in changes per five minutes) by 300 and integrates the result over
+the graph window. The collector uses the actual time between polls
+to put four-minute, five-minute and irregular polls on that same
+scale. Existing GAUGE files and values collected at the old
+five-minute default remain usable. This is an estimate: RRDtool
+assigns changes to the whole sample interval, so window boundaries,
+missing updates and already consolidated data can affect the total.
+Historical samples taken at a nondefault interval before this
+normalization still reflect that old interval.
 
-`ABSOLUTE` as the dataset type would fix that last inaccuracy — it is
-the RRDtool type meant for "count since last read" — but it stores a
-**rate per second**, so a raw value of 2 changes becomes `0.0067` in the
-file and every graph has to multiply by the step again. `GAUGE` keeps
-the stored numbers readable as counts, which is why it stays.
+RRDtool's ABSOLUTE type would also normalize counts, but in units of
+changes per second. Keeping the GAUGE and using a five-minute
+reference interval preserves the scale of existing RRD data.
 
 ## Alerting
 

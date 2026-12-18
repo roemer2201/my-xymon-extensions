@@ -301,13 +301,14 @@ If the first hours look too coarse on a whole-GiB drive, raise
 **The poll interval does not affect the values.** Neither metric assumes
 a fixed schedule: `dwpd` uses only firmware counters, and `dwpdrecent`
 divides by the *measured* time between two samples, not by an assumed
-one. Running every 5 minutes on one host and every 10 on another (or
+one. Running every 4 minutes on one host and every 10 on another (or
 switching between them) yields the same number for the same workload —
 only how densely the graph is populated differs. The one thing worth
-knowing is that Xymon's RRDs use a 600-second heartbeat, so a 10-minute
-schedule sits right at that limit: a late run can leave a gap in the
-graph. That applies to every metric this extension sends, not just
-DWPD; a 5-minute schedule has margin, a 10-minute one does not.
+knowing is that Xymon's RRDs use a 600-second heartbeat: a value that
+comes more than 600 s after the previous one is stored as unknown.
+xymonlaunch starts a task up to 5 s after its interval has passed, so
+a 10-minute schedule (up to 0.40) left gaps in every graph of this
+extension, not just DWPD. The shipped 4-minute schedule has margin.
 
 The state file is expendable by design. If it is missing, unreadable,
 truncated, holds a different serial number (disk replaced), or the
