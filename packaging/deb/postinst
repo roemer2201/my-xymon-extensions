@@ -147,6 +147,9 @@ On a Linux kernel NFS server, remove DISABLED from [nfsserver] in
  /etc/xymon/clientlaunch.d/nfsserver.cfg. Both tasks ship disabled.
  Enable [nfsserver-sampler] in the same file only on kernels before 5.12
  to collect global byte rates. Linux 5.12 and later supplies them directly.
+On an NFS client, remove DISABLED from [nfsclient] in
+ /etc/xymon/clientlaunch.d/nfsclient.cfg. With many (auto)mounts,
+ select them with NFSCLIENT_MOUNTS in my-xymon-extensions/nfsclient.cfg.
 
 The "bcache" extension ships disabled: on a host with bcache devices,
  uncomment the task in /etc/xymon/clientlaunch.d/bcache.cfg. It needs

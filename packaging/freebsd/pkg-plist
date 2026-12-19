@@ -18,6 +18,8 @@ www/xymon/client/ext/libvirt.sh
 www/xymon/client/ext/nfsserver.sh
 www/xymon/client/ext/nfsserver.awk
 www/xymon/client/ext/nfsserver-sampler.sh
+www/xymon/client/ext/nfsclient.sh
+www/xymon/client/ext/nfsclient.awk
 www/xymon/client/ext/xymonext.sh
 www/xymon/client/ext/xymonext-send.sh
 @sample www/xymon/client/etc/my-xymon-extensions/smart.cfg.sample
@@ -53,6 +55,8 @@ www/xymon/client/ext/xymonext-send.sh
 @sample www/xymon/client/etc/my-xymon-extensions/nfsserver.cfg.sample
 @sample www/xymon/client/etc/clientlaunch.d/libvirt.cfg.sample
 @sample www/xymon/client/etc/clientlaunch.d/nfsserver.cfg.sample
+@sample www/xymon/client/etc/my-xymon-extensions/nfsclient.cfg.sample
+@sample www/xymon/client/etc/clientlaunch.d/nfsclient.cfg.sample
 @sample www/xymon/client/etc/my-xymon-extensions/xymonext.cfg.sample
 share/doc/my-xymon-extensions/README.md
 share/doc/my-xymon-extensions/temp/README.md
@@ -120,6 +124,10 @@ share/doc/my-xymon-extensions/libvirt/server/graphs.d/libvirt.cfg
 share/doc/my-xymon-extensions/nfsserver/server/graphs.d/nfsserver.cfg
 share/doc/my-xymon-extensions/libvirt/server/xymonserver.d/libvirt.cfg
 share/doc/my-xymon-extensions/nfsserver/server/xymonserver.d/nfsserver.cfg
+share/doc/my-xymon-extensions/nfsclient/README.md
+share/doc/my-xymon-extensions/nfsclient/server/README.md
+share/doc/my-xymon-extensions/nfsclient/server/graphs.d/nfsclient.cfg
+share/doc/my-xymon-extensions/nfsclient/server/xymonserver.d/nfsclient.cfg
 share/doc/my-xymon-extensions/xymonext/README.md
 share/doc/my-xymon-extensions/xymonext/server/README.md
 share/doc/my-xymon-extensions/xymonext/server/graphs.d/xymonext.cfg

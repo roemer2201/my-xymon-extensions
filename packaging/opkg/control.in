@@ -44,6 +44,8 @@ Description: Portable Xymon client extensions with standalone runner
  libvirt - QEMU/KVM guest states and graphs (not in the default test
  list; clear without virsh); nfsserver - Linux kernel NFS server
  health and graphs (not in the default test list; needs flock);
+ nfsclient - Linux NFS client statistics per mount and operation
+ (not in the default test list);
  xymonext - what the
  tests above cost the router: wall clock time, CPU time and bytes
  sent per test, graphed per extension (the runner calls the

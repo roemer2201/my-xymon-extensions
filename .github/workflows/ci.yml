@@ -156,6 +156,14 @@ jobs:
           grep -Eq '^updates : [0-9]+$' /tmp/dnf.out
           grep -Eq '^installage : [0-9]+\.[0-9]{2}$' /tmp/dnf.out
           grep -Eq '^repos : [1-9][0-9]*$' /tmp/dnf.out
+      - name: Run the nfsclient extension against the real kernel
+        run: |
+          set -e
+          # The container has no NFS mount: the real /proc/self/mountstats
+          # is read and the column is clear.
+          XYMONHOME=/usr/local/xymon/client sh /usr/local/xymon/client/ext/nfsclient.sh > /tmp/nfsclient.out
+          cat /tmp/nfsclient.out
+          head -n 1 /tmp/nfsclient.out | grep -Eq '^status [^ ]+\.nfsclient clear .* - No NFS mounts$'
 
   opkg:
     name: build .ipk (OpenWrt/TurrisOS)

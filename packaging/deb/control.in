@@ -85,6 +85,12 @@ Description: Portable Xymon client extensions
     RPC-over-RDMA counters (task disabled by default). On kernels
     before 5.12, whose nfsd byte counters are 32 bit, an optional
     sampler task reads them every second and counts their wraps.
+  * nfsclient - Linux NFS client statistics from /proc/self/mountstats,
+    without root rights: per mount and per NFS operation the calls,
+    round trip and total time per call, errors, retransmissions and
+    timeouts, READ/WRITE throughput and size, and per RPC
+    transport the requests in flight and reconnects; red for a
+    missing required mount (task disabled by default).
   * xymonext - what the extensions above cost this host: wall clock
     time, CPU time and bytes sent to the server, measured on every
     run and reported in one "xymonext" column with RRD graphs per

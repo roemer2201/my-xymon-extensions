@@ -31,4 +31,6 @@
 /etc/xymon/my-xymon-extensions/nfsserver.cfg
 /etc/xymon/clientlaunch.d/libvirt.cfg
 /etc/xymon/clientlaunch.d/nfsserver.cfg
+/etc/xymon/my-xymon-extensions/nfsclient.cfg
+/etc/xymon/clientlaunch.d/nfsclient.cfg
 /etc/xymon/my-xymon-extensions/xymonext.cfg
