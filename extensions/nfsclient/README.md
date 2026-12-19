@@ -61,8 +61,10 @@ Different observations stay separate; even shared counters can differ
 if traffic changes them between reads. For matching observations
 the first mount path in encoded filename order names the series.
 Each mount keeps its own baseline. An unchanged, unique source port
-identifies a row even if it moves. Rows with port zero (for example,
-RDMA) are compared in order. Linux can rebind after a failed connect
+identifies a row even if it moves. Rows with port zero are compared
+in order: RDMA, and the nconnect transports of NFSv4 (every nconnect
+row of both captured hosts shows port 0, because the kernel records
+the source port only for transports that reuse it). Linux can rebind after a failed connect
 without resetting the counters. A new port keeps the baseline only
 when there is one remaining candidate and its connect count increased.
 Remounts, changes in transport count, counter resets and ambiguous
