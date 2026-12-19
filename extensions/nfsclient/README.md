@@ -29,7 +29,7 @@ extension is the server side of the same picture.
 |------|----------|
 | `device <server>:<export> mounted on <path> with fstype nfs4` | the mount |
 | `opts:` | NFS version, transport, nconnect |
-| `age:` | seconds since the mount (a younger mount than last time is a remount) |
+| `age:` | seconds since the mount; used to detect a changed mount start time |
 | `bytes:` | bytes read/written by applications (normal + O_DIRECT) and from/to the server |
 | `xprt:` | per transport (one line per nconnect connection): sends, reconnects, unmatched replies, requests in flight, backlog, replies pending |
 | one line per operation | calls, transmissions, major timeouts, bytes sent/received, and the summed queue, round trip and total time in ms, plus (kernel 5.x, backported to Rocky 8) calls with an error status |
@@ -38,25 +38,34 @@ All of these are counters since the mount. The extension keeps the
 previous snapshot in a private state directory
 (`$XYMONTMP/nfsclient-<host>`) and reports the differences over the
 actual interval: calls per second, and the time per call as the summed
-time divided by the number of calls. A remount, a reboot, an interval
-over 600 s or a counter that went down gives an unknown value for that
-interval, never a wrong one.
+time divided by the number of calls. Changing the export at a mount
+point, a remount detected from its age, a missing or changed boot ID,
+an interval outside 1–600 seconds or a counter that went down makes
+the affected rates unknown. A mount total is unknown when it is
+missing a contributing counter; unrelated metrics can still be valid.
 
 **No sampler is needed** (unlike nfsserver on old kernels): the
 operation, event and transport counters are `unsigned long`, the byte
 counters `unsigned long long` and the times `ktime_t` (kernel sources
-v4.18 and v6.12) — 64 bit on 64-bit kernels. On a captured Rocky 8 host
-one events counter already stood at 6,983,784,638, above 2^32. On a
-32-bit kernel the operation counters could wrap; that interval then
-shows an unknown value.
+v4.18 and v6.12) — 64 bit on 64-bit kernels. The collector subtracts
+the decimal counters before rounding the rates. On 32-bit kernels a
+wrap that does not make the next sampled value smaller cannot be
+detected.
 
-**Connections are counted once.** Mounts of the same server, NFS
-version and transport share one RPC client, and every mount's block
-repeats its transport lines (a Rocky 10 host with `/home` and
-`/software` from one filer showed identical `xprt:` lines). The
-extension groups mounts by server name, version and transport and takes
-the transport counters from the first mount of a group. Two names for
-the same server (an address and a host name) make two groups.
+**Transport statistics come from the mount's RPC client.** Mounts
+can share transport counters, but a matching server name, version and
+protocol do not establish that they share the same sockets. Since
+`mountstats` exposes no stable socket IDs, the collector collapses
+matching transport observations for the same endpoint in one poll.
+Different observations stay separate; even shared counters can differ
+if traffic changes them between reads. For matching observations
+the first mount path in encoded filename order names the series.
+Each mount keeps its own baseline. A remount, a change in transport
+count, a different local port or a reset in connection or send
+counters makes that set's rate unknown for the interval. The first
+connect does not count as a reconnect. The connection count is the
+number of transport entries, and slots is the sum of the recorded peak
+slots (neither is a live count of active requests).
 
 **Errors are not always problems.** The per-operation error count is
 every call that ended with an error status — a LOOKUP of a file that
@@ -118,9 +127,11 @@ The values go to the Xymon server as native trends messages:
 `nfsclient,<mount>,<OP>.rrd` for every operation a mount has used since
 it was mounted (an operation never used creates no file),
 `nfscmount,<mount>.rrd` with the mount's totals and
-`nfscconn,<server>,v<version>,<transport>.rrd` per server connection.
+`nfscconn,<mount>,v<version>,<transport>.rrd` per distinct RPC transport observation.
 `<mount>` is the mount point with `/` as `+`. The server configuration
-is shipped as ready-made drop-in files in [`server/`](server/), see
+is shipped as ready-made drop-in files in [`server/`](server/).
+READ/WRITE throughput and size use RPC bytes received for READ and
+sent for WRITE, including protocol overhead. See
 [server/README.md](server/README.md).
 
 ## Dry run

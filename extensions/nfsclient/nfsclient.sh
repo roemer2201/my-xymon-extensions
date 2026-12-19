@@ -16,9 +16,9 @@
 #      so a hanging server cannot block this test) and the boot id
 #   3. nfsclient.awk compares it with the snapshot of the previous run
 #      in a private state directory: rates over the actual interval,
-#      times per call from the counter deltas. A remount, a reboot or a
-#      counter that went down gives unknown values, never wrong ones.
-#   4. status (problems first), native trends message, new snapshot
+#      times per call from the counter deltas. Uncomparable samples
+#      give unknown values.
+#   4. status (problems first), bounded native trends messages, new snapshot
 #
 # The kernel counters are 64 bit on 64-bit kernels (unsigned long and
 # unsigned long long, kernel sources v4.18 and v6.12), so no sampler is
@@ -29,7 +29,7 @@
 # over the environment); see the shipped nfsclient.cfg.
 #
 # Usage: nfsclient.sh [--help]
-# Version: 1.0.0 (2026-12-18)
+# Version: 1.0.1 (2026-12-19)
 set -u
 LC_ALL=C
 export LC_ALL
@@ -54,6 +54,11 @@ esac
 
 XYMONHOME="${XYMONHOME:-${XYMONCLIENTHOME:-}}"
 machine=${MACHINE:-$(uname -n | tr '.' ',')}
+# A machine name must be safe both in the protocol header and in a path.
+case "${machine}" in ''|*[!a-zA-Z0-9._,-]*)
+    printf '%s\n' 'nfsclient: Invalid machine name' >&2
+    exit 1 ;;
+esac
 
 NFSCLIENT_MOUNTS="${NFSCLIENT_MOUNTS:-}"            # globs; empty = all
 NFSCLIENT_EXCLUDE="${NFSCLIENT_EXCLUDE:-}"          # globs
@@ -117,7 +122,6 @@ done
 
 # Private state: counters of the previous run. A shared temporary
 # directory (a manual run in /tmp) must not supply them.
-case "$machine" in ''|*[!a-zA-Z0-9._,-]*) status yellow 'Invalid machine name'; exit "$?" ;; esac
 state="${XYMONTMP:-${TMPDIR:-/tmp}}/nfsclient-$machine"
 umask 077
 if ! mkdir -m 700 "$state" 2>/dev/null; then
@@ -134,14 +138,15 @@ if ! cat "$NFSCLIENT_MOUNTSTATS" > "$work/stats" 2>/dev/null; then
     exit "$?"
 fi
 boot=
-read -r boot < "$NFSCLIENT_BOOTID" 2>/dev/null || boot=
+read -r boot 2>/dev/null < "${NFSCLIENT_BOOTID}" || boot=
 now=$(date +%s) || exit 1
 previous="$state/previous"
 [ -f "$previous" ] || previous=/dev/null
 
+# Pass mount names verbatim, including procfs's literal \040 escapes.
+# awk decodes backslashes in -v assignments but leaves ENVIRON intact.
+export NFSCLIENT_MOUNTS NFSCLIENT_EXCLUDE NFSCLIENT_REQUIRED
 awk -v machine="$machine" -v out="$work" -v now="$now" -v boot="${boot:-unknown}" \
-    -v include="$NFSCLIENT_MOUNTS" -v exclude="$NFSCLIENT_EXCLUDE" \
-    -v required="$NFSCLIENT_REQUIRED" \
     -v retranscolor="$NFSCLIENT_RETRANS_COLOR" -v timeoutcolor="$NFSCLIENT_TIMEOUT_COLOR" \
     -v reconnectcolor="$NFSCLIENT_RECONNECT_COLOR" \
     -v readwarn="$NFSCLIENT_READ_WARN_MS" -v readcrit="$NFSCLIENT_READ_CRIT_MS" \
@@ -151,8 +156,9 @@ awk -v machine="$machine" -v out="$work" -v now="$now" -v boot="${boot:-unknown}
 IFS= read -r color < "$work/color" || exit 1
 IFS= read -r summary < "$work/summary" || exit 1
 status "$color" "$summary" || exit 1
-# The trends message only when there is something to graph.
-if grep -q '^\[' "$work/trends"; then
-    send "$work/trends" || exit 1
-fi
+# Each batch starts with its own Xymon header and contains whole RRD sections.
+for batch in "${work}"/trends.*; do
+    [ -f "${batch}" ] || break
+    send "${batch}" || exit 1
+done
 mv -f "$work/next" "$state/previous"

@@ -118,7 +118,7 @@ def check():
                     .read_text(encoding="ascii") for name in ("rocky8", "rocky10")]
         # Both hosts' mounts at once: different mount points, servers
         # and kernels (Rocky 10 adds operations such as READ_PLUS).
-        both = fixtures[0] + fixtures[1]
+        both = fixtures[0] + fixtures[1].replace(" mounted on /home ", " mounted on /home10 ")
         current.write_text(older(both, STEP), encoding="ascii")
         first = collect(work, current)
         age(work, STEP)
@@ -127,6 +127,10 @@ def check():
         assert first.keys() == second.keys(), (first.keys() ^ second.keys())
         assert all(v == "U" for v in first["nfscmount,+home.rrd"].values()), first
         assert second["nfsclient,+home,READ.rrd"]["ops"] != "U", second
+        read = second["nfsclient,+home,READ.rrd"]
+        write = second["nfsclient,+home,WRITE.rrd"]
+        assert read["io"] == read["recv"] != read["sent"], read
+        assert write["io"] == write["sent"] != write["recv"], write
 
         rrds = work / "rrd"
         rrds.mkdir()

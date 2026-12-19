@@ -6,9 +6,9 @@ graph definitions:
 
 | File | One per | Data sources |
 |------|---------|--------------|
-| `nfsclient,<mount>,<OP>.rrd` | mount and NFS operation used since the mount | `ops` (calls/s), `rtt`, `exe`, `queue` (ms per call), `errors`, `retrans`, `timeouts` (per second), `sent`, `recv` (KiB/s) |
+| `nfsclient,<mount>,<OP>.rrd` | mount and NFS operation used since the mount | `ops` (calls/s), `rtt`, `exe`, `queue` (ms per call), `errors`, `retrans`, `timeouts` (per second), `sent`, `recv` (KiB/s); READ and WRITE also carry `io` (KiB/s in the data-bearing RPC direction) |
 | `nfscmount,<mount>.rrd` | mount | `ops`, `errors`, `retrans`, `timeouts` (per second), `appread`, `appwrite`, `srvread`, `srvwrite` (MiB/s) |
-| `nfscconn,<server>,v<version>,<transport>.rrd` | server connection | `conns`, `slots`, `sends` (/s), `reconnects`, `badxids` (per second), `inflight`, `backlog`, `pending` (requests per send) |
+| `nfscconn,<mount>,v<version>,<transport>.rrd` | RPC transport set observed through a mount | `conns`, `slots`, `sends` (/s), `reconnects`, `badxids` (per second), `inflight`, `backlog`, `pending` (requests per send) |
 
 `<mount>` is the mount point with `/` as `+` (`/home` → `+home`).
 
@@ -81,5 +81,7 @@ ls $XYMONVAR/rrd/<host>/nfsclient,* $XYMONVAR/rrd/<host>/nfsc*
 
 One file per mount and used operation: the captured Rocky 8 host with
 three mounts had 102 operation files, the Rocky 10 host with two mounts
-73. With many automounted directories, limit the mounts on the client
+73. Large reports are split at RRD boundaries into messages of up to
+128 KiB so they fit below the standard Xymon data-channel limit.
+With many automounted directories, limit the mounts on the client
 (`NFSCLIENT_MOUNTS`, `NFSCLIENT_EXCLUDE`).

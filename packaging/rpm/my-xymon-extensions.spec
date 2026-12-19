@@ -524,8 +524,10 @@ exit 0
   operation used since the mount the calls, round trip, queue and total
   time per call, errors, retransmissions and timeouts; READ/WRITE
   throughput and size; bytes of applications against bytes from the
-  server; per server connection, counted once, the sends, requests in
-  flight, backlog and reconnects. Native trends messages, graphs per
+  server; per RPC transport set, the sends, requests in flight, backlog
+  and reconnects. Match shared observations without merging different
+  transport sets; keep incomplete totals unknown and split large
+  reports into bounded native trends messages. Graphs per
   operation on the status page and all operations on the trends page.
   Red for a missing required mount, yellow for retransmissions,
   timeouts, reconnects or a READ/WRITE time limit. The task ships
