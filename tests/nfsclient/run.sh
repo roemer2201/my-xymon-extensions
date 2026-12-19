@@ -139,9 +139,22 @@ problems() {
 pair "$data/rocky8.mountstats"; problems > "$NFSCLIENT_MOUNTSTATS"; run
 has '^status nfstest\.nfsclient yellow .* - /home: 3 RPC retransmission\(s\) in the last 24[0-9] s$' "retransmissions turn the column yellow"
 has '^&yellow /home: 1 major RPC timeout\(s\) in the last 24[0-9] s$' "major timeouts are listed"
-has '^&yellow Connection to nfs1 NFSv4\.0: 1 reconnect\(s\) in the last 24[0-9] s$' "reconnects are listed"
+# Idle TCP connections are closed after 5 minutes and reopened, so a
+# reconnect alone is graphed but not alerted by default.
+lacks 'reconnect\(s\)' "reconnects do not color the column by default"
 near "nfsclient,+home,READ" retrans 0.0125 "retransmissions per second"
 near "nfscconn,+home,v4.0,tcp" reconnects 0.00416666667 "reconnects per second"
+pair "$data/rocky8.mountstats"; problems > "$NFSCLIENT_MOUNTSTATS"; run NFSCLIENT_RECONNECT_COLOR=yellow
+has '^&yellow Connection to nfs1 NFSv4\.0: 1 reconnect\(s\) in the last 24[0-9] s$' "reconnects are listed with NFSCLIENT_RECONNECT_COLOR=yellow"
+# After a failed connect attempt the kernel binds a new source port
+# (xs_reset_srcport); the counters of the transport continue.
+pair "$data/rocky8.mountstats"
+problems | awk '/^device / { m = ($5 == "/home") } m && $1 == "xprt:" { $3 += 1; print "\t" $0; next } { print }' \
+    > "$NFSCLIENT_MOUNTSTATS"
+run NFSCLIENT_RECONNECT_COLOR=yellow
+near "nfscconn,+home,v4.0,tcp" reconnects 0.00416666667 "a reconnect on a new source port is counted"
+near "nfscconn,+home,v4.0,tcp" sends 203.395833 "a new source port keeps the send rate"
+has '^&yellow Connection to nfs1 NFSv4\.0: 1 reconnect\(s\) in the last 24[0-9] s$' "a reconnect on a new source port is listed"
 pair "$data/rocky8.mountstats"; problems > "$NFSCLIENT_MOUNTSTATS"
 run NFSCLIENT_RETRANS_COLOR=green NFSCLIENT_TIMEOUT_COLOR=red NFSCLIENT_RECONNECT_COLOR=green
 has '^status nfstest\.nfsclient red .* - /home: 1 major RPC timeout' "the colors are configurable"

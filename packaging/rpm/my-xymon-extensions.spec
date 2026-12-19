@@ -530,8 +530,12 @@ exit 0
   reports into bounded native trends messages. Graphs per
   operation on the status page and all operations on the trends page.
   Red for a missing required mount, yellow for retransmissions,
-  timeouts, reconnects or a READ/WRITE time limit. The task ships
-  disabled.
+  timeouts or a READ/WRITE time limit. Reconnects are graphed but do
+  not color the column by default (NFSCLIENT_RECONNECT_COLOR): the
+  kernel closes idle TCP connections after 5 minutes, so NFSv3 mounts
+  with pauses and lightly used nconnect transports reconnect regularly.
+  A new source port after a failed connect attempt does not hide a
+  reconnect. The task ships disabled.
 
 * Fri Dec 18 2026 roemer2201 <r.oliver@web.de> - 0.41.0-1
 - Tasks run every 4 minutes: the client snippets (smart was 10m, the

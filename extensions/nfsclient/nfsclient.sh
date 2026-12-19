@@ -29,7 +29,7 @@
 # over the environment); see the shipped nfsclient.cfg.
 #
 # Usage: nfsclient.sh [--help]
-# Version: 1.0.1 (2026-12-19)
+# Version: 1.0.2 (2026-12-19)
 set -u
 LC_ALL=C
 export LC_ALL
@@ -65,7 +65,9 @@ NFSCLIENT_EXCLUDE="${NFSCLIENT_EXCLUDE:-}"          # globs
 NFSCLIENT_REQUIRED="${NFSCLIENT_REQUIRED:-}"        # mount points
 NFSCLIENT_RETRANS_COLOR="${NFSCLIENT_RETRANS_COLOR:-yellow}"
 NFSCLIENT_TIMEOUT_COLOR="${NFSCLIENT_TIMEOUT_COLOR:-yellow}"
-NFSCLIENT_RECONNECT_COLOR="${NFSCLIENT_RECONNECT_COLOR:-yellow}"
+# Reconnects are graphed only: the kernel closes idle TCP connections
+# after 5 minutes and reopens them on the next call (see nfsclient.cfg).
+NFSCLIENT_RECONNECT_COLOR="${NFSCLIENT_RECONNECT_COLOR:-green}"
 NFSCLIENT_READ_WARN_MS="${NFSCLIENT_READ_WARN_MS:-0}"    # 0 = off
 NFSCLIENT_READ_CRIT_MS="${NFSCLIENT_READ_CRIT_MS:-0}"
 NFSCLIENT_WRITE_WARN_MS="${NFSCLIENT_WRITE_WARN_MS:-0}"

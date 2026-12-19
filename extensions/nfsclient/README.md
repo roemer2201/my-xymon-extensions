@@ -61,8 +61,11 @@ Different observations stay separate; even shared counters can differ
 if traffic changes them between reads. For matching observations
 the first mount path in encoded filename order names the series.
 Each mount keeps its own baseline. A remount, a change in transport
-count, a different local port or a reset in connection or send
-counters makes that set's rate unknown for the interval. The first
+count or a reset in connection or send counters makes that set's rate
+unknown for the interval. A new local port does not: after a failed
+connect attempt the kernel binds a new source port, while the
+transport's counters continue, so the reconnect after an outage is
+still counted. The first
 connect does not count as a reconnect. The connection count is the
 number of transport entries, and slots is the sum of the recorded peak
 slots (neither is a live count of active requests).
@@ -94,7 +97,7 @@ the same as `nfsiostat` reports for that mount.
 | a mount listed in `NFSCLIENT_REQUIRED` is missing | red | — |
 | RPC retransmissions in the interval | yellow | `NFSCLIENT_RETRANS_COLOR` |
 | major RPC timeouts in the interval | yellow | `NFSCLIENT_TIMEOUT_COLOR` |
-| reconnects of a server connection | yellow | `NFSCLIENT_RECONNECT_COLOR` |
+| reconnects of a server connection | green (graphed only) | `NFSCLIENT_RECONNECT_COLOR` |
 | READ/WRITE time per call at or above a limit | yellow / red | `NFSCLIENT_READ_WARN_MS` … `NFSCLIENT_WRITE_CRIT_MS` (0 = off) |
 | no NFS mount (and none required) | clear | — |
 | `/proc/self/mountstats` unreadable, invalid setting | yellow | — |
@@ -113,9 +116,21 @@ the shipped [nfsclient.cfg](nfsclient.cfg).
 | `NFSCLIENT_REQUIRED` | (none) | mount points that must be mounted (red if not) |
 | `NFSCLIENT_RETRANS_COLOR` | `yellow` | color for retransmissions |
 | `NFSCLIENT_TIMEOUT_COLOR` | `yellow` | color for major timeouts |
-| `NFSCLIENT_RECONNECT_COLOR` | `yellow` | color for reconnects |
+| `NFSCLIENT_RECONNECT_COLOR` | `green` | color for reconnects |
 | `NFSCLIENT_READ_WARN_MS`, `NFSCLIENT_READ_CRIT_MS` | `0` | READ time per call limits (ms) |
 | `NFSCLIENT_WRITE_WARN_MS`, `NFSCLIENT_WRITE_CRIT_MS` | `0` | WRITE time per call limits (ms) |
+
+**Reconnects are graphed, not alerted, by default.** The kernel closes
+a TCP connection that has been idle for 5 minutes and opens a new one
+on the next call (`XS_IDLE_DISC_TO` in `net/sunrpc/xprtsock.c`; the NFS
+client does not switch this off), and every new connection counts. NFSv3
+mounts with pauses and lightly used nconnect transports reconnect
+regularly: on the captured Rocky 8 host each of the four nconnect
+transports of `/scratchtemp` had connected 41 to 59 times in 9 days,
+the single transports of `/home` and `/cluster` 4 times each. An outage
+shows up as retransmissions and major timeouts, which stay yellow. Set
+`NFSCLIENT_RECONNECT_COLOR="yellow"` where the mounts are never idle
+for 5 minutes.
 
 A WRITE time limit has to allow for the client's queue: on the captured
 hosts WRITE calls took 37–47 ms on average, almost all of it waiting in

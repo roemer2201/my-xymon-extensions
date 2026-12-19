@@ -358,9 +358,13 @@ function connection(g,    a,m,proto,i,j,ok,good,prevrow,row,sums,delta,dsend,rec
     for (i = 1; i <= gconns[g]; i++) {
         split(x[g, i], row, " ")
         split(prev["x|" g "|" i], prevrow, " ")
-        # A new source port or a reset in the anchor counters can
-        # indicate a replacement rather than a continuation.
-        good = ok && row[1] == prevrow[1] && d(row[2], prevrow[2]) != "U" && d(row[3], prevrow[3]) != "U"
+        # A reset in the anchor counters (connects, sends) means a new
+        # transport rather than a continuation. The source port is no
+        # identity: after a failed connect attempt the kernel binds a new
+        # one (xs_reset_srcport, net/sunrpc/xprtsock.c), while the
+        # counters live in struct rpc_xprt and continue - a reconnect
+        # after a server outage must still be counted.
+        good = ok && d(row[2], prevrow[2]) != "U" && d(row[3], prevrow[3]) != "U"
         for (j = 2; j <= 8; j++) {
             if (j == 7) continue
             delta = good ? d(row[j], prevrow[j]) : "U"
