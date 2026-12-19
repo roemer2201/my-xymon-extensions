@@ -534,8 +534,9 @@ exit 0
   not color the column by default (NFSCLIENT_RECONNECT_COLOR): the
   kernel closes idle TCP connections after 5 minutes, so NFSv3 mounts
   with pauses and lightly used nconnect transports reconnect regularly.
-  A new source port after a failed connect attempt does not hide a
-  reconnect. The summary adds up READ and WRITE over the mounts with
+  A new source port retains its baseline when it has a single match
+  and the connect counter advanced. Ambiguous transport totals stay
+  unknown. The summary adds up READ and WRITE over the mounts with
   known rates and says how many those are, so a new (autofs) mount
   neither hides the sum nor passes for the total. The task ships
   disabled.

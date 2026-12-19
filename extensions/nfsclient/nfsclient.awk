@@ -109,6 +109,7 @@ function span(s) {
 
 source == "previous" {
     if ($1 == "clock") {
+        have_snapshot = 1
         if (boot != "unknown" && $3 == boot && number($2) && now - $2 > 0 && now - $2 <= 600) dt = now - $2
         next
     }
@@ -190,7 +191,7 @@ source == "stats" && inops && $1 ~ /^[A-Z][A-Z0-9_]*:$/ && NF >= 9 {
 
 END {
     for (k = 1; k <= nreq; k++) if (!(req[k] in present)) note("red", "Required NFS mount " req[k] " is missing")
-    totalread = totalwrite = 0; anyrate = 0; nrated = 0
+    totalread = totalwrite = 0; nrated = 0
     for (i = 1; i <= nm; i++) mount(morder[i])
     for (i = 1; i <= ng; i++) group_transport(gorder[i])
     for (i = 1; i <= ng; i++) {
@@ -216,7 +217,7 @@ END {
     # mount (autofs) must not hide the others, nor pass for the total.
     else if (nrated) summary = sprintf("%d NFS mount(s): READ %.2f MiB/s, WRITE %.2f MiB/s", nm, totalread, totalwrite) \
         (nrated < nm ? " (" nrated " of " nm " mounts with rates)" : "")
-    else if (anyrate) summary = nm " NFS mount(s), READ/WRITE rates unknown in this interval"
+    else if (have_snapshot) summary = nm " NFS mount(s), READ/WRITE rates unknown in this interval"
     else summary = nm " NFS mount(s), first sample"
     print summary > (out "/summary")
 }
@@ -237,7 +238,6 @@ function mount(m,    p, start, ident, ok, k, op, a, b, n, dops, act, nact, srt, 
         (mopt[m, "nconnect"] != "" ? ", nconnect " html(mopt[m, "nconnect"]) : "") ")" \
         ((m in mage) ? ", mounted " span(mage[m]) " ago" : "")
     info = info "\n" label "\n"
-    if (ok) anyrate = 1
     sumops = sumtrans = sumtmo = sumerr = 0
     seenretrans = seentmo = nact = 0
     # Keep formerly used operations in this poll even if their row
@@ -294,7 +294,8 @@ function mount(m,    p, start, ident, ok, k, op, a, b, n, dops, act, nact, srt, 
     for (j = 1; j <= nact; j++)
         for (t = j + 1; t <= nact; t++)
             if (sortkey[act[t]] > sortkey[act[j]]) { srt = act[j]; act[j] = act[t]; act[t] = srt }
-    if (!ok) info = info "    first sample of this mount - rates follow with the next run\n"
+    if (!ok) info = info (p ? "    no comparable sample for this mount\n" : \
+        "    first sample of this mount - rates follow with the next run\n")
     else if (!nact) info = info (sumops == "U" ? "    operation counters unavailable for this interval\n" : \
         "    no NFS operations in the last " dt " s\n")
     else {
@@ -351,30 +352,59 @@ function group_transport(g,    a,m,key,other,i) {
     for (i = 1; i <= gconns[g]; i++)
         print "x|" g "|" i, x[g, i] > state
 }
-function connection(g,    a,m,proto,i,j,ok,good,prevrow,row,sums,delta,dsend,recon,slots,members,h) {
+# A nonzero port that occurs once in each snapshot can match even when
+# the rows moved. Zero does not identify a socket (e.g. RDMA), so keep
+# the original order when both rows lack a port. A single remaining
+# pair can be a rebind; the caller checks for a new connect before
+# accepting it. Several unmatched ports do not identify their baselines.
+function transport_matches(g, count, baselines,    i,p,row,oldport,newport,oldcount,newcount,indexof,taken,left,lastnew,lastold) {
+    for (i = 1; i <= count; i++) {
+        split(prev["x|" g "|" i], row, " ")
+        oldport[i] = p = row[1]
+        if (number(p) && p+0 > 0) { oldcount[p]++; indexof[p] = i }
+        split(x[g, i], row, " ")
+        newport[i] = p = row[1]
+        if (number(p) && p+0 > 0) newcount[p]++
+    }
+    for (i = 1; i <= count; i++) {
+        p = newport[i]
+        if (newcount[p] == 1 && oldcount[p] == 1) {
+            baselines[i] = indexof[p]; taken[baselines[i]] = 1
+        } else if (p == "0" && oldport[i] == "0") {
+            baselines[i] = i; taken[i] = 1
+        }
+    }
+    for (i = 1; i <= count; i++) {
+        if (!(i in baselines)) { left++; lastnew = i }
+        if (!(i in taken)) lastold = i
+    }
+    if (left == 1) baselines[lastnew] = lastold
+}
+function connection(g,    a,m,proto,i,j,ok,good,baselines,prevrow,row,sums,delta,connect,dsend,recon,seenrecon,slots,members,h,recontext) {
     split(g, a, /[|]/); m = a[1]; proto = a[2]
     if (g in gbad) {
         conninfo = conninfo "Connection " html(mpath[m]) ": transport statistics not understood\n"
         return
     }
     ok = mountok[m] && prev["x|" g] == gconns[g]
+    if (ok) transport_matches(g, gconns[g], baselines)
     for (j = 2; j <= 8; j++) sums[j] = 0
     slots = 0
     for (i = 1; i <= gconns[g]; i++) {
         split(x[g, i], row, " ")
-        split(prev["x|" g "|" i], prevrow, " ")
-        # A reset in the anchor counters (connects, sends) means a new
-        # transport rather than a continuation. The source port is no
-        # identity: after a failed connect attempt the kernel binds a new
-        # one (xs_reset_srcport, net/sunrpc/xprtsock.c), while the
-        # counters live in struct rpc_xprt and continue - a reconnect
-        # after a server outage must still be counted.
-        good = ok && d(row[2], prevrow[2]) != "U" && d(row[3], prevrow[3]) != "U"
+        split((i in baselines) ? prev["x|" g "|" baselines[i]] : "", prevrow, " ")
+        # A new source port can accompany a reconnect (xs_reset_srcport
+        # in net/sunrpc/xprtsock.c). Retain that baseline only with an
+        # advancing connect counter; a reset in either anchor is unknown.
+        connect = d(row[2], prevrow[2])
+        good = connect != "U" && d(row[3], prevrow[3]) != "U" &&
+            number(row[1]) && number(prevrow[1]) && (row[1] == prevrow[1] || connect > 0)
         for (j = 2; j <= 8; j++) {
             if (j == 7) continue
             delta = good ? d(row[j], prevrow[j]) : "U"
             # The kernel's connect counter includes the initial connect.
             if (j == 2 && delta != "U" && delta > 0 && prevrow[j] + 0 == 0) delta--
+            if (j == 2 && delta != "U") seenrecon += delta
             sums[j] = add(sums[j], delta)
         }
         slots = add(slots, number(row[7]) ? row[7] : "U")
@@ -397,5 +427,8 @@ function connection(g,    a,m,proto,i,j,ok,good,prevrow,row,sums,delta,dsend,rec
     conninfo = conninfo sprintf("Connection %s (%s): %d connection(s), %s sends/s, %s requests in flight, backlog %s\n",
         html(mserver[m]) " NFSv" html(mopt[m, "vers"]) " " proto, members, gconns[g],
         show(rate(dsend), "%.2f"), show(per(sums[5], dsend), "%.2f"), show(per(sums[6], dsend), "%.2f"))
-    if (recon != "U" && recon > 0) note(reconnectcolor, "Connection to " mserver[m] " NFSv" mopt[m, "vers"] ": " recon " reconnect(s) in the last " dt " s")
+    if (seenrecon > 0) {
+        recontext = (recon == "U" ? "at least " : "") seenrecon
+        note(reconnectcolor, "Connection to " mserver[m] " NFSv" mopt[m, "vers"] ": " recontext " reconnect(s) in the last " dt " s")
+    }
 }

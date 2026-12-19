@@ -29,7 +29,7 @@
 # over the environment); see the shipped nfsclient.cfg.
 #
 # Usage: nfsclient.sh [--help]
-# Version: 1.0.3 (2026-12-19)
+# Version: 1.0.4 (2026-12-19)
 set -u
 LC_ALL=C
 export LC_ALL

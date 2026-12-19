@@ -60,15 +60,17 @@ matching transport observations for the same endpoint in one poll.
 Different observations stay separate; even shared counters can differ
 if traffic changes them between reads. For matching observations
 the first mount path in encoded filename order names the series.
-Each mount keeps its own baseline. A remount, a change in transport
-count or a reset in connection or send counters makes that set's rate
-unknown for the interval. A new local port does not: after a failed
-connect attempt the kernel binds a new source port, while the
-transport's counters continue, so the reconnect after an outage is
-still counted. The first
+Each mount keeps its own baseline. An unchanged, unique source port
+identifies a row even if it moves. Rows with port zero (for example,
+RDMA) are compared in order. Linux can rebind after a failed connect
+without resetting the counters. A new port keeps the baseline only
+when there is one remaining candidate and its connect count increased.
+Remounts, changes in transport count, counter resets and ambiguous
+matches leave affected transport totals unknown. Confirmed reconnects
+can still be reported as a minimum if alerts are enabled. The first
 connect does not count as a reconnect. The connection count is the
-number of transport entries, and slots is the sum of the recorded peak
-slots (neither is a live count of active requests).
+number of transport entries, and slots is the sum of their recorded
+peaks; neither measures active requests.
 
 **Errors are not always problems.** The per-operation error count is
 every call that ended with an error status — a LOOKUP of a file that
@@ -81,7 +83,9 @@ The first line adds up READ and WRITE over the mounts:
 `3 NFS mount(s): READ 7.95 MiB/s, WRITE 1.96 MiB/s`. A mount without
 both rates in this interval (just mounted, for instance by autofs, or a
 counter reset) is left out, and the line says so:
-`(2 of 3 mounts with rates)`. Below it, every mount:
+`(2 of 3 mounts with rates)`. If an earlier sample exists but no
+mount has both rates, the summary reports them as unknown in this
+interval. Below it, every mount:
 
 ```
 /home from nfs1:/home (NFSv4.0, tcp), mounted 9 days ago
@@ -126,15 +130,14 @@ the shipped [nfsclient.cfg](nfsclient.cfg).
 | `NFSCLIENT_READ_WARN_MS`, `NFSCLIENT_READ_CRIT_MS` | `0` | READ time per call limits (ms) |
 | `NFSCLIENT_WRITE_WARN_MS`, `NFSCLIENT_WRITE_CRIT_MS` | `0` | WRITE time per call limits (ms) |
 
-**Reconnects are graphed, not alerted, by default.** The kernel closes
-a TCP connection that has been idle for 5 minutes and opens a new one
-on the next call (`XS_IDLE_DISC_TO` in `net/sunrpc/xprtsock.c`; the NFS
-client does not switch this off), and every new connection counts. NFSv3
+**Reconnects are graphed, not alerted, by default.** The kernel can
+close idle TCP connections after 5 minutes and reopen them on the
+next call (`XS_IDLE_DISC_TO` in `net/sunrpc/xprtsock.c`). NFSv3
 mounts with pauses and lightly used nconnect transports reconnect
 regularly: on the captured Rocky 8 host each of the four nconnect
 transports of `/scratchtemp` had connected 41 to 59 times in 9 days,
-the single transports of `/home` and `/cluster` 4 times each. An outage
-shows up as retransmissions and major timeouts, which stay yellow. Set
+the single transports of `/home` and `/cluster` 4 times each.
+Retransmissions and major timeouts still alert independently. Set
 `NFSCLIENT_RECONNECT_COLOR="yellow"` where the mounts are never idle
 for 5 minutes.
 

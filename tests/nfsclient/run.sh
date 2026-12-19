@@ -155,6 +155,16 @@ run NFSCLIENT_RECONNECT_COLOR=yellow
 near "nfscconn,+home,v4.0,tcp" reconnects 0.00416666667 "a reconnect on a new source port is counted"
 near "nfscconn,+home,v4.0,tcp" sends 203.395833 "a new source port keeps the send rate"
 has '^&yellow Connection to nfs1 NFSv4\.0: 1 reconnect\(s\) in the last 24[0-9] s$' "a reconnect on a new source port is listed"
+# A replacement transport can have larger counters than its predecessor.
+# A changed source port without a new connect is not evidence that the
+# older counters belong to this transport.
+pair "$data/rocky8.mountstats"
+awk '/^device / { m = ($5 == "/home") }
+    m && $1 == "xprt:" { $3 += 1; $8 += 10000000; print; next }
+    { print }' "$data/rocky8.mountstats" > "$NFSCLIENT_MOUNTSTATS"
+run
+is "nfscconn,+home,v4.0,tcp" sends U "a port change without a new connect cannot inflate sends"
+is "nfscconn,+home,v4.0,tcp" conns 1 "a transport can be counted without a baseline"
 pair "$data/rocky8.mountstats"; problems > "$NFSCLIENT_MOUNTSTATS"
 run NFSCLIENT_RETRANS_COLOR=green NFSCLIENT_TIMEOUT_COLOR=red NFSCLIENT_RECONNECT_COLOR=green
 has '^status nfstest\.nfsclient red .* - /home: 1 major RPC timeout' "the colors are configurable"
@@ -226,6 +236,7 @@ run
 near "nfscmount,+home" srvread 0.00000000397364299 "one byte above 2^53 still produces a measurable delta"
 pair "$data/rocky8.mountstats"; later 400; run
 is "nfsclient,+home,READ" ops U "more than 600 s since the last run gives unknown rates"
+has '^status nfstest\.nfsclient green .* - 3 NFS mount\(s\), READ/WRITE rates unknown in this interval$' "a stale baseline is not described as the first sample"
 pair "$data/rocky8.mountstats"; printf 'other-boot\n' > "$NFSCLIENT_BOOTID"; run
 is "nfsclient,+home,READ" ops U "a reboot gives unknown rates"
 printf 'test-boot\n' > "$NFSCLIENT_BOOTID"
@@ -272,6 +283,33 @@ run
 is "nfscconn,+home,v4.2,tcp" sends U "a socket counter reset invalidates the combined transport rate"
 is "nfscconn,+home,v4.2,tcp" conns 4 "the connections can still be counted"
 near "nfsclient,+software,GETATTR" ops 42.2541667 "transport resets do not erase operation metrics"
+
+# nconnect rows can change order. Ports distinguish those that did not
+# reconnect; a new port is usable only if the remaining match is unique.
+awk '/^device / { n = 0 }
+    $1 == "xprt:" { $3 = 800 + ++n; if (n == 1) $8 += 2000000; print; next }
+    { print }' "$data/rocky10.mountstats" > "$tmp/ports"
+pair "$tmp/ports"
+awk '/^device / { n = 0 }
+    $1 == "xprt:" && ++n == 1 { saved = $0; next }
+    $1 == "xprt:" && n == 2 { print; print saved; next }
+    { print }' "$tmp/ports" > "$NFSCLIENT_MOUNTSTATS"
+run
+near "nfscconn,+home,v4.2,tcp" sends 203.058333 "reordered rows keep their own port's baseline"
+
+pair "$tmp/ports"
+awk '/^device / { n = 0 }
+    $1 == "xprt:" {
+        n++
+        if (n <= 2) { $3 += 100; $5 += 1; $8 += 10000000 }
+        if (n == 3) $5 += 1
+        print; next
+    }
+    { print }' "$tmp/ports" > "$NFSCLIENT_MOUNTSTATS"
+run NFSCLIENT_RECONNECT_COLOR=yellow
+is "nfscconn,+home,v4.2,tcp" sends U "two changed ports cannot claim each other's baseline"
+is "nfscconn,+home,v4.2,tcp" reconnects U "an incomplete reconnect total is unknown"
+has '^&yellow Connection to filer\.example NFSv4\.2: at least 1 reconnect\(s\)' "a confirmed reconnect is still listed"
 
 # --- selection and requirements ------------------------------------------
 pair "$data/rocky8.mountstats"; run NFSCLIENT_EXCLUDE="/scratch*"
