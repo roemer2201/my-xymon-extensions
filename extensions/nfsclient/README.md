@@ -6,7 +6,7 @@ has used, how often it is called and how long a call takes, split into
 the round trip to the server and the time the request waited in the
 client's own queue; errors, retransmissions and timeouts; READ and
 WRITE throughput and size per call; what the applications read and
-wrote against what went over the wire; and per server connection the
+wrote against what went over the wire; and per RPC transport the
 RPC sends, requests in flight, backlog and reconnects. The nfsserver
 extension is the server side of the same picture.
 
@@ -76,6 +76,12 @@ does not exist counts (36 % of the LOOKUPs on a captured `/home`). The
 errors are graphed, they never color the column.
 
 ## The status
+
+The first line adds up READ and WRITE over the mounts:
+`3 NFS mount(s): READ 7.95 MiB/s, WRITE 1.96 MiB/s`. A mount without
+both rates in this interval (just mounted, for instance by autofs, or a
+counter reset) is left out, and the line says so:
+`(2 of 3 mounts with rates)`. Below it, every mount:
 
 ```
 /home from nfs1:/home (NFSv4.0, tcp), mounted 9 days ago

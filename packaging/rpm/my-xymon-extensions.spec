@@ -95,7 +95,7 @@ Included extensions:
 * nfsclient - Linux NFS client statistics from /proc/self/mountstats,
   without root rights: per mount and per NFS operation the calls,
   round trip and total time per call, errors, retransmissions and
-  timeouts, READ/WRITE throughput and size, and per server connection
+  timeouts, READ/WRITE throughput and size, and per RPC transport
   the requests in flight and reconnects; red for a missing required
   mount. Ships disabled.
 * xymonext - what the extensions above cost this host: wall clock
@@ -535,7 +535,10 @@ exit 0
   kernel closes idle TCP connections after 5 minutes, so NFSv3 mounts
   with pauses and lightly used nconnect transports reconnect regularly.
   A new source port after a failed connect attempt does not hide a
-  reconnect. The task ships disabled.
+  reconnect. The summary adds up READ and WRITE over the mounts with
+  known rates and says how many those are, so a new (autofs) mount
+  neither hides the sum nor passes for the total. The task ships
+  disabled.
 
 * Fri Dec 18 2026 roemer2201 <r.oliver@web.de> - 0.41.0-1
 - Tasks run every 4 minutes: the client snippets (smart was 10m, the

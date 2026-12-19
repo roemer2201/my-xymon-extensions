@@ -7,8 +7,8 @@
 # time waiting in the client's queue, errors, retransmissions and
 # timeouts; READ and WRITE also as throughput and size per call; the
 # bytes the applications read and wrote against what went over the wire;
-# and per server connection the RPC sends, requests in flight, backlog
-# and reconnects.
+# and per RPC transport the sends, requests in flight, backlog and
+# reconnects.
 #
 # Program flow:
 #   1. defaults -> config file; not Linux: report clear
@@ -29,7 +29,7 @@
 # over the environment); see the shipped nfsclient.cfg.
 #
 # Usage: nfsclient.sh [--help]
-# Version: 1.0.2 (2026-12-19)
+# Version: 1.0.3 (2026-12-19)
 set -u
 LC_ALL=C
 export LC_ALL

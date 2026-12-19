@@ -181,6 +181,9 @@ awk '/^device / { m = ($5 == "/cluster") } m && $1 == "age:" { print "\tage:\t60
 run
 is "nfsclient,+cluster,GETATTR" ops U "a remounted mount starts over"
 has '^/cluster .*mounted 1 min ago$' "the remount shows in the mount line"
+# A new mount (autofs) neither hides the others' sums nor passes for
+# the total: the summary says how many mounts it covers.
+has '^status nfstest\.nfsclient green .* - 3 NFS mount\(s\): READ 7\.85 MiB/s, WRITE 1\.75 MiB/s \(2 of 3 mounts with rates\)$' "the summary counts the mounts it adds up"
 is "nfscconn,+cluster,v4.0,tcp" sends U "a remounted mount re-primes its transports"
 pair "$data/rocky8.mountstats"
 sed 's|^device nfs2:/cluster |device nfs3:/export |' "$data/rocky8.mountstats" > "$NFSCLIENT_MOUNTSTATS"
@@ -205,6 +208,12 @@ awk '/^device / { m = ($5 == "/home") } m && $1 == "READ:" { $6 = 1; print; next
 run
 is "nfsclient,+home,READ" io U "a reset in the data-bearing direction cannot use request bytes"
 has '^    READ .+ - KiB/op  - MiB/s' "an unknown transfer is not shown as zero in the status"
+has '^status nfstest\.nfsclient green .* - 3 NFS mount\(s\): .* \(2 of 3 mounts with rates\)$' "a mount with an unknown READ rate is left out of the sums"
+pair "$data/rocky8.mountstats"
+awk '/^device / { m = ($5 == "/home") } m && $1 == "READ:" { $6 = 1; print; next } { print }' \
+    "$data/rocky8.mountstats" > "$NFSCLIENT_MOUNTSTATS"
+run NFSCLIENT_MOUNTS=/home
+has '^status nfstest\.nfsclient green .* - 1 NFS mount\(s\), READ/WRITE rates unknown in this interval$' "no sum is shown when no mount has both rates"
 
 # Kernel counters are decimal integers, including above awk's exact
 # double range. One byte of delta must not disappear due to rounding.

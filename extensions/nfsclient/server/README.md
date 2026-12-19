@@ -12,6 +12,13 @@ graph definitions:
 
 `<mount>` is the mount point with `/` as `+` (`/home` → `+home`).
 
+An `nfscconn` file is named after a mount, not after the server:
+mounts that show the same transport counters in one poll give one
+series, named after the first of them in encoded order. The server's
+name is in the status text ("Connection nfs1 NFSv4.2 tcp (/home,
+/software)"). With automounted directories the name follows whichever
+of those mounts exists, so such a series can move to another file.
+
 Both steps are **drop-in files**: nothing in a stock Xymon config file
 has to be edited. See
 [Server-side setup: drop-in directories](../../../README.md#server-side-setup-drop-in-directories)
@@ -47,8 +54,8 @@ and operation):
 | `nfscmount` | all calls per second of a mount, calls with an error status in the legend |
 | `nfscio` | MiB/s read by applications against MiB/s read from the server (page cache, readahead); writes in the legend |
 | `nfscerr` | retransmissions and major timeouts per second |
-| `nfscconn` | RPC sends per server connection; connections, slots, reconnects in the shown window and unmatched replies in the legend |
-| `nfscqueue` | requests in flight and backlog (no free slot) per server connection |
+| `nfscconn` | RPC sends per RPC transport (named after a mount, see above); connections, slots, reconnects in the shown window and unmatched replies in the legend |
+| `nfscqueue` | requests in flight and backlog (no free slot) per RPC transport |
 | `nfscgetattr` … `nfsclayoutreturn` | time per call of one metadata operation, with round trip, queue and calls per second in the legend: GETATTR, SETATTR, LOOKUP, ACCESS, READDIR, READDIRPLUS, READLINK, CREATE, MKDIR, SYMLINK, LINK, REMOVE, RMDIR, RENAME, OPEN, OPEN_NOATTR, CLOSE, COMMIT, LOCK, LOCKU, DELEGRETURN, STATFS, FSSTAT, LAYOUTRETURN |
 
 On the host's **trends page**: `nfsclient` — every operation of every

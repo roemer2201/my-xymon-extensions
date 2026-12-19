@@ -190,7 +190,7 @@ source == "stats" && inops && $1 ~ /^[A-Z][A-Z0-9_]*:$/ && NF >= 9 {
 
 END {
     for (k = 1; k <= nreq; k++) if (!(req[k] in present)) note("red", "Required NFS mount " req[k] " is missing")
-    totalread = totalwrite = 0; anyrate = 0
+    totalread = totalwrite = 0; anyrate = 0; nrated = 0
     for (i = 1; i <= nm; i++) mount(morder[i])
     for (i = 1; i <= ng; i++) group_transport(gorder[i])
     for (i = 1; i <= ng; i++) {
@@ -212,7 +212,11 @@ END {
     print color > (out "/color")
     if (color != "green") summary = html(first[color])
     else if (!nm) summary = "No monitored NFS mounts"
-    else if (anyrate) summary = sprintf("%d NFS mount(s): READ %s MiB/s, WRITE %s MiB/s", nm, show(totalread, "%.2f"), show(totalwrite, "%.2f"))
+    # The sums cover the mounts with known READ and WRITE rates; a new
+    # mount (autofs) must not hide the others, nor pass for the total.
+    else if (nrated) summary = sprintf("%d NFS mount(s): READ %.2f MiB/s, WRITE %.2f MiB/s", nm, totalread, totalwrite) \
+        (nrated < nm ? " (" nrated " of " nm " mounts with rates)" : "")
+    else if (anyrate) summary = nm " NFS mount(s), READ/WRITE rates unknown in this interval"
     else summary = nm " NFS mount(s), first sample"
     print summary > (out "/summary")
 }
@@ -318,8 +322,9 @@ function mount(m,    p, start, ident, ok, k, op, a, b, n, dops, act, nact, srt, 
         threshold(path, "READ", rd["exe"], readwarn, readcrit)
         threshold(path, "WRITE", wr["exe"], writewarn, writecrit)
     }
-    totalread = add(totalread, ok && rd["mib"] != "" ? rd["mib"] : "U")
-    totalwrite = add(totalwrite, ok && wr["mib"] != "" ? wr["mib"] : "U")
+    if (ok && rd["mib"] != "" && rd["mib"] != "U" && wr["mib"] != "" && wr["mib"] != "U") {
+        totalread += rd["mib"]; totalwrite += wr["mib"]; nrated++
+    }
 }
 function mib(a, b) { return (a == "U" || b == "U") ? "U" : rate((a + b) / 1048576) }
 function threshold(path, op, ms, warn, crit) {

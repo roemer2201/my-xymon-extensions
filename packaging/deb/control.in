@@ -88,8 +88,8 @@ Description: Portable Xymon client extensions
   * nfsclient - Linux NFS client statistics from /proc/self/mountstats,
     without root rights: per mount and per NFS operation the calls,
     round trip and total time per call, errors, retransmissions and
-    timeouts, READ/WRITE throughput and size, and per server
-    connection the requests in flight and reconnects; red for a
+    timeouts, READ/WRITE throughput and size, and per RPC
+    transport the requests in flight and reconnects; red for a
     missing required mount (task disabled by default).
   * xymonext - what the extensions above cost this host: wall clock
     time, CPU time and bytes sent to the server, measured on every
