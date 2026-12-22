@@ -22,7 +22,7 @@
 # Runs unmodified on Ubuntu, Rocky Linux (EL) and FreeBSD.
 # Configuration: $XYMONHOME/etc/my-xymon-extensions/smart.cfg (see the shipped smart.cfg).
 
-# Version: 1.1.1 (2026-11-09)
+# Version: 1.1.2 (2026-12-22)
 
 set -u
 
@@ -333,10 +333,17 @@ metric_color() {
 
 # send_report <color> <status-body-file> [data-body-file]
 send_report() {
+    # The server's NCV parser reads the status of this column as well and
+    # takes "=" for a separator (xymond/rrd/do_ncv.c): without the
+    # markers a line like "crc=0 temp=35 ..." creates a bogus
+    # smart,crc.rrd that mixes all disks. The graphs come from the data
+    # message only.
     if [ -n "${XYMON:-}" ] && [ -n "${XYMSRV:-}" ]; then
         "$XYMON" "$XYMSRV" "status ${MACHINE}.${COLUMN} $1 $(date) - SMART is $1
 
-$(cat "$2")" || return 1
+<!-- ncv_skipstart -->
+$(cat "$2")
+<!-- ncv_skipend -->" || return 1
         if [ -n "${3:-}" ] && [ -s "${3:-}" ]; then
             "$XYMON" "$XYMSRV" "data ${MACHINE}.${COLUMN}
 $(cat "$3")" || return 1
@@ -345,7 +352,9 @@ $(cat "$3")" || return 1
         # No Xymon environment: print the messages (manual test run)
         echo "status ${MACHINE}.${COLUMN} $1 $(date) - SMART is $1"
         echo ""
+        echo "<!-- ncv_skipstart -->"
         cat "$2"
+        echo "<!-- ncv_skipend -->"
         if [ -n "${3:-}" ] && [ -s "${3:-}" ]; then
             echo ""
             echo "data ${MACHINE}.${COLUMN}"
@@ -618,15 +627,22 @@ if [ -z "$SMARTCTL" ]; then
 elif [ -z "$DEVLIST" ]; then
     # Take only the device path from "smartctl --scan" and let smartctl
     # autodetect the type; exotic setups (RAID controllers, USB bridges)
-    # are declared explicitly with device() in smart.cfg.
-    smartrun --scan | sed -e 's/#.*//' | awk 'NF > 0 { print $1 "||" }' \
+    # are declared explicitly with device() in smart.cfg. smartrun merges
+    # stderr, so take only lines that start with a device path: the first
+    # word of a warning is no disk.
+    smartrun --scan | sed -e 's/#.*//' | awk '$1 ~ /^\/dev\// { print $1 "||" }' \
         > "$WORKDIR/devices"
 else
     printf '%s' "$DEVLIST" > "$WORKDIR/devices"
 fi
 
+# Match the bare path, as for the eMMC devices above: the list holds
+# "path|options|alias", which no pattern anchored with "$" can match.
 if [ -n "$EXCLUDE" ]; then
-    grep -Ev "$EXCLUDE" "$WORKDIR/devices" > "$WORKDIR/devices.tmp" || true
+    while IFS= read -r line; do
+        printf '%s\n' "${line%%|*}" | grep -Eq "$EXCLUDE" && continue
+        printf '%s\n' "$line"
+    done < "$WORKDIR/devices" > "$WORKDIR/devices.tmp"
     mv "$WORKDIR/devices.tmp" "$WORKDIR/devices"
 fi
 

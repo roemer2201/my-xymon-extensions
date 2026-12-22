@@ -30,7 +30,8 @@ per-sensor threshold checks and NCV lines for RRD graphing.
    name (`temp1`, …). Older kernels that keep the files one level
    down in `device/` are handled too.
 2. **`/sys/class/thermal/thermal_zone*/temp`** (fallback if no hwmon
-   sensor was found), labelled with the zone's `type`.
+   sensor was found, or none with a plausible value), labelled with the
+   zone's `type`.
 
 Sensor identifiers are built as `<chip>_<label>`, lowercased and
 reduced to `[a-z0-9_]`. Duplicate chips get a numeric suffix. On a
@@ -51,7 +52,7 @@ mv88e6xxx_internal_2     (Marvell switch #2)
 
 The thresholds apply **per sensor**; the column color is the worst of
 all sensor colors. Only `green`/`yellow`/`red` are sent (`clear` when
-no sensor exists) — never `blue`/`purple`, those are managed by the
+no sensor exists or none delivers a plausible value) — never `blue`/`purple`, those are managed by the
 server.
 
 ### Implausible readings (stuck or invalid sensors)

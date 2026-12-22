@@ -110,6 +110,22 @@ If the graphs are still blank after that, check in this order: the
 read (an unknown graph name makes `showgraph.sh` return an error
 instead of an image, which the browser shows as a broken image).
 
+## Leftover files of clients before 0.43.0
+
+Up to 0.42.0 the status text of the clients was open to the server's
+NCV parser, which made RRD files of lines such as `crc=0 cycles=12 ...`:
+`smart,crc.rrd`, `smart,cycles.rrd`, `smart,realloc.rrd`,
+`smart,wear.rrd` and the like, without a disk name and with the values
+of all disks mixed up. No graph uses them. Once all clients are
+updated, list them, then delete them:
+
+```sh
+find /var/lib/xymon/rrd -name 'smart,*.rrd' ! -name 'smart,*_*.rrd'
+```
+
+(`$XYMONVAR/rrd` on other installations. The files of real disks are
+named `smart,<disk>_<metric>.rrd`, so the pattern leaves them alone.)
+
 ## Alerting
 
 Alerting needs no extra setup: the `smart` column goes yellow/red on

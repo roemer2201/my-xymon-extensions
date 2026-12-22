@@ -40,7 +40,8 @@ yellow — independent of the metric thresholds.
 A device that smartctl cannot open or identify at all (no SMART section
 in its output) turns the column **yellow**; exclude a device that never
 delivers SMART data (e.g. behind an unsupported USB bridge) with
-`EXCLUDE`. Devices that answer without usable data (no SMART support)
+`EXCLUDE`, a regular expression (`grep -E`) for the device path, e.g.
+`^/dev/sd[bc]$`. Devices that answer without usable data (no SMART support)
 stay `clear`. smartctl's exit bit 2 (a SMART command failed) turns the
 column yellow only when the health verdict or all metrics are missing,
 e.g. "Read SMART Data failed" next to a `PASSED` verdict; smartctl also

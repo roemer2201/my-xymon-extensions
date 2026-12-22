@@ -28,7 +28,9 @@ gone after every reboot. The extension therefore:
    default `/var/opkg-lists`),
 2. runs `opkg update` itself when the lists are missing or older than
    `OPKG_MAXAGE` hours (default 24; set `OPKG_UPDATE=never` if a
-   separate cron job keeps them current),
+   separate cron job keeps them current). The age of every configured
+   feed counts (`src` lines in `/etc/opkg.conf` and `/etc/opkg/*.conf`);
+   the leftover list of a removed feed is ignored, as opkg does,
 3. parses `opkg list-upgradable` and matches every upgradable package
    name against the `OPKG_CRITICAL` glob patterns.
 
@@ -67,6 +69,7 @@ value set there wins over the environment). See the shipped
 | `OPKG_CONF` | `/etc/opkg.conf` | parsed for `lists_dir` |
 | `OPKG_LISTSDIR` | (auto) | package lists directory override |
 | `OPKG_TIMEOUT` | `180` | seconds for `opkg update` (needs `timeout(1)`), below the 4-minute runner interval; `0` = off |
+| `OPKG_LIFETIME` | `30` | minutes until the column turns purple without a new status; must exceed the interval of the task |
 
 ## Graphing (Xymon server setup)
 
@@ -98,7 +101,8 @@ directory):
 
 The extension itself is cheap; `opkg update` only actually runs when
 the lists are missing or older than `OPKG_MAXAGE` hours, so a 4-minute
-runner interval does not hammer the package feeds.
+runner interval does not hammer the package feeds. (A feed that cannot
+be downloaded is tried again in every run, with a yellow column.)
 
 Dry run on the router: `/usr/lib/xymon-standalone/xymon-run.sh -n opkg`
 

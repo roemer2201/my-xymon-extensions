@@ -20,7 +20,7 @@
 # (see the shipped opkg.cfg; the config file wins over the
 # environment).
 
-# Version: 1.0.2 (2026-12-18)
+# Version: 1.1.0 (2026-12-22)
 
 set -u
 
@@ -51,6 +51,7 @@ OPKG_CRITICAL="${OPKG_CRITICAL:-dropbear* *openssl* *ssl* *tls* wpad* hostapd* d
 OPKG_CONF="${OPKG_CONF:-/etc/opkg.conf}"
 OPKG_LISTSDIR="${OPKG_LISTSDIR:-}"  # empty: lists_dir from OPKG_CONF
 OPKG_TIMEOUT="${OPKG_TIMEOUT:-180}" # seconds for "opkg update", 0 = off
+OPKG_LIFETIME="${OPKG_LIFETIME:-30}" # minutes the status stays valid
 
 # Own subdirectory since 0.20.0 ($XYMONHOME/etc is shared with the
 # Xymon server and hobbit-plugins); the old place is the fallback.
@@ -69,6 +70,11 @@ COLUMN="$OPKG_COLUMN"
 # the built-in defaults instead.
 case "$OPKG_MAXAGE" in ''|*[!0-9]*) OPKG_MAXAGE=24 ;; esac
 case "$OPKG_TIMEOUT" in ''|*[!0-9]*) OPKG_TIMEOUT=180 ;; esac
+# 30 minutes is Xymon's own default: a plain "status" then.
+case "$OPKG_LIFETIME" in
+    ''|*[!0-9]*|0|30) LIFE="" ;;
+    *) LIFE="+$OPKG_LIFETIME" ;;
+esac
 
 # ----------------------------------------------------------------------
 # Helpers
@@ -88,12 +94,12 @@ worst() {
 # send_report <color> <summary> <body-file>
 send_report() {
     if [ -n "${XYMON:-}" ] && [ -n "${XYMSRV:-}" ]; then
-        "$XYMON" "$XYMSRV" "status ${MACHINE}.${COLUMN} $1 $(date) - $2
+        "$XYMON" "$XYMSRV" "status${LIFE} ${MACHINE}.${COLUMN} $1 $(date) - $2
 
 $(cat "$3")" || return 1
     else
         # No Xymon environment: print the message (manual test run)
-        echo "status ${MACHINE}.${COLUMN} $1 $(date) - $2"
+        echo "status${LIFE} ${MACHINE}.${COLUMN} $1 $(date) - $2"
         echo ""
         cat "$3"
     fi
@@ -137,6 +143,35 @@ lists_present() {
     find "$OPKG_LISTSDIR" -type f -print 2>/dev/null | grep -q .
 }
 
+# feeds -> the names of the configured feeds, one per line. opkg reads
+# opkg.conf and opkg/*.conf next to it ("src/gz NAME URL") and stores
+# the list of a feed as LISTSDIR/NAME, its signature as NAME.sig
+# (opkg-lede, libopkg/opkg_conf.c and opkg_cmd.c).
+feeds() {
+    for f_conf in "$OPKG_CONF" "${OPKG_CONF%.conf}"/*.conf; do
+        [ -r "$f_conf" ] || continue
+        awk '$1 == "src" || $1 == "src/gz" { gsub(/"/, "", $2); print $2 }' "$f_conf"
+    done
+}
+
+# any_stale REF -> true if a list is not newer than REF. The list of a
+# feed that is no longer configured does not count: "opkg update" never
+# touches it again, so it would be stale until the next reboot. If no
+# list belongs to a known feed, the names tell nothing: all count.
+any_stale() {
+    feeds > "$WORKDIR/feeds"
+    find "$OPKG_LISTSDIR" -type f -print > "$WORKDIR/lists" 2>/dev/null
+    find "$OPKG_LISTSDIR" -type f ! -newer "$1" -print > "$WORKDIR/old" 2>/dev/null
+    awk '
+        FILENAME == feedfile { feed[$0] = 1; next }
+        { name = $0; sub(/.*\//, "", name); sub(/\.sig$/, "", name) }
+        FILENAME == listfile { if (name in feed) known = 1; next }
+        !known || (name in feed) { stale = 1 }
+        END { exit !stale }
+    ' feedfile="$WORKDIR/feeds" listfile="$WORKDIR/lists" \
+        "$WORKDIR/feeds" "$WORKDIR/lists" "$WORKDIR/old"
+}
+
 # lists_state -> missing|fresh|stale. Age check without stat(1) (not
 # portable): create a reference file OPKG_MAXAGE hours old and ask
 # find -newer. Both date variants are tried - GNU and BusyBox take
@@ -160,7 +195,7 @@ lists_state() {
         echo stale
         return
     fi
-    if find "${OPKG_LISTSDIR}" -type f ! -newer "${WORKDIR}/ref" -print 2>/dev/null | grep -q .; then
+    if any_stale "$WORKDIR/ref"; then
         echo stale
     else
         echo fresh

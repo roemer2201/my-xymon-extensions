@@ -29,7 +29,7 @@
 # (see the shipped xymonext.cfg; the config file wins over the
 # environment).
 
-# Version: 1.0.1 (2026-10-18)
+# Version: 1.0.2 (2026-12-22)
 set -u
 
 # Every number in a Xymon message must use a decimal point. awk formats
@@ -380,10 +380,24 @@ fi
 # the server's NCV parser would turn table text into RRD datasets of
 # its own.
 : > "$WORKDIR/body"
+# Only readable files: awk stops at the first one it cannot open, and
+# the report would be an empty green table. One appears when root ran a
+# test by hand (state files are 0600) and the test is not scheduled, so
+# that its entry is never replaced.
+set --
+UNREADABLE=""
+for f in "$STATEDIR"/*; do
+    if [ -r "$f" ]; then
+        set -- "$@" "$f"
+    elif [ -e "$f" ]; then
+        UNREADABLE="$UNREADABLE ${f##*/}"
+    fi
+done
 COLOR=$(awk -v now="$NOW" -v maxage="$XYMONEXT_MAXAGE" \
             -v warn="$XYMONEXT_WALL_WARN" -v crit="$XYMONEXT_WALL_CRIT" \
             -v rcwarn="$RCWARN" -v body="$WORKDIR/body" \
-            -v srctxt="$SRCTXT" -v bytetxt="$BYTETXT" '
+            -v srctxt="$SRCTXT" -v bytetxt="$BYTETXT" \
+            -v unreadable="${UNREADABLE# }" -v statedir="$STATEDIR" '
     function rank(c) { return (c == "red") ? 2 : ((c == "yellow") ? 1 : 0) }
     function age_str(a) {
         if (a < 120) return sprintf("%ds", a)
@@ -423,6 +437,8 @@ COLOR=$(awk -v now="$NOW" -v maxage="$XYMONEXT_MAXAGE" \
         else
             printf "\n%d extension(s) measured; totals of the runs above: cpu %.2fs, %.1f kB sent.\n", \
                 n, totcpu, totbytes / 1024 > body
+        if (unreadable != "")
+            printf "&clear Not readable, left out: %s (in %s - delete the file).\n", unreadable, statedir > body
         printf "Wall clock source on this host is %s.\n", srctxt > body
         printf "Bytes sent to the Xymon server are %s.\n", bytetxt > body
         printf "Thresholds per run (wall clock): yellow at/above %ss, red at/above %ss.\n", \
@@ -431,11 +447,13 @@ COLOR=$(awk -v now="$NOW" -v maxage="$XYMONEXT_MAXAGE" \
         close(body)
         printf "%s", worst
     }
-' "$STATEDIR"/*)
-# The glob always matches: the run above has just written its own
-# state file. An unreadable leftover file is reported by awk on stderr
-# (it lands in the extension's log) instead of being hidden.
-[ -n "$COLOR" ] || COLOR=green
+' "$@")
+# "$@" is never empty: the run above has just written its own state file.
+if [ -z "$COLOR" ]; then
+    # awk failed (its message is in the log): never report that as green.
+    COLOR=yellow
+    printf 'Cannot evaluate the measurements in %s.\n' "$STATEDIR" > "$WORKDIR/body"
+fi
 
 # --- data message: only the extension that has just run, so each RRD
 # --- is updated at the interval of its own test

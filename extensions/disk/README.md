@@ -37,6 +37,11 @@ Everything else (including tmpfs like `/tmp` and the overlay) is
 reported. Example additions: `tmp*` (hides all tmpfs devices),
 `/mnt/backup`, `*.example.com:*` (NFS).
 
+Blanks in a device name (a CIFS share such as `//nas/My Share`) become
+underscores, in the table and for `DISK_EXCLUDE` alike: exclude it with
+`//nas/My_Share`. The server's disk parser counts the columns of the
+table and would otherwise take the wrong one for the mount point.
+
 ## Thresholds and colors
 
 | Setting           | Default | Meaning                                        |
