@@ -1591,7 +1591,16 @@ export FAKEOPKG="$TESTDIR/opkg/fakeopkg"
 export FAKEOPKG_LISTSDIR="$TMP/opkg-lists"
 export FAKEOPKG_LOG="$TMP/opkg-calls"
 export OPKG_CFG="$TESTDIR/opkg/opkg_test.cfg"
-unset FAKEOPKG_UPDATE_RC FAKEOPKG_LIST_RC FAKEOPKG_UPGRADABLE 2>/dev/null || true
+unset FAKEOPKG_UPDATE_RC FAKEOPKG_LIST_RC FAKEOPKG_UPGRADABLE FAKEOPKG_DATE 2>/dev/null || true
+OPKG_STATE="$TMP/opkg.testhost.state"
+rm -f "$OPKG_STATE"
+# opkg_ago SECONDS -> move the times in the state file back
+opkg_ago() {
+    awk -v s="$1" '$1 == "ok" || $1 == "try" { $2 -= s } { print }' "$OPKG_STATE" > "$OPKG_STATE.new" &&
+        mv "$OPKG_STATE.new" "$OPKG_STATE"
+}
+# opkg_updates -> how often the runs since the last reset called "opkg update"
+opkg_updates() { grep -c '^update$' "$FAKEOPKG_LOG" || true; }
 
 # Missing lists + OPKG_UPDATE=auto (default): the extension must run
 # "opkg update" itself (the fake creates the lists), then report green
@@ -1626,6 +1635,7 @@ expect "$out" '^status testhost\.opkg green ' \
     "fresh lists still report green"
 
 # Stale lists (mtime far in the past): update runs again
+rm -f "$OPKG_STATE"
 touch -t 202001010000 "$FAKEOPKG_LISTSDIR/base"
 : > "$FAKEOPKG_LOG"
 # shellcheck disable=SC2086
@@ -1653,6 +1663,7 @@ expect "$out" '^status testhost\.opkg green ' \
     "nor does it warn with OPKG_UPDATE=never"
 # One stale list of a configured feed is enough, also its signature.
 for ol in base base.sig; do
+    rm -f "$OPKG_STATE"
     touch "$FAKEOPKG_LISTSDIR/base" "$FAKEOPKG_LISTSDIR/base.sig"
     touch -t 202001010000 "$FAKEOPKG_LISTSDIR/$ol"
     : > "$FAKEOPKG_LOG"
@@ -1669,21 +1680,80 @@ mkdir -p "$TMP/opkgconf/custom"
 printf 'src/gz base https://feeds.example.org/base\nsrc/gz extra https://feeds.example.org/extra\n' \
     > "$TMP/opkgconf/custom/distfeeds.conf"
 touch "$FAKEOPKG_LISTSDIR/extra.sig"
+rm -f "$OPKG_STATE"
 : > "$FAKEOPKG_LOG"
 # shellcheck disable=SC2086
 out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" OPKG_CONF_DIR="$TMP/opkgconf/custom" \
     OPKG_MAXAGE=0 $TESTSH "$REPO/extensions/opkg/opkg.sh")
 expect "$(cat "$FAKEOPKG_LOG")" '^update$' "a missing configured feed triggers refresh even with age checks off"
-expect "$out" '^status testhost\.opkg yellow .*update status unknown' "a refresh that leaves a feed missing cannot report green"
+expect "$out" '^status testhost\.opkg yellow .* - no updates found, package lists incomplete$' \
+    "a refresh that leaves a feed missing cannot report green"
 expect "$out" '^    extra$' "the missing feed is named even when its signature exists"
-expect_not "$(cat "$FAKEOPKG_LOG")" '^list-upgradable$' "a partial package view is not evaluated as complete"
+expect_not "$out" 'up to date|^updates :' "incomplete lists claim no up-to-date host and no graph value"
 : > "$FAKEOPKG_LOG"
 # shellcheck disable=SC2086
 out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" OPKG_CONF_DIR="$TMP/opkgconf/custom" \
     OPKG_UPDATE=never $TESTSH "$REPO/extensions/opkg/opkg.sh")
-expect "$out" '^status testhost\.opkg yellow .*update status unknown' "external refresh mode still reports missing feeds"
+expect "$out" '^status testhost\.opkg yellow .*package lists incomplete' "external refresh mode still reports missing feeds"
 expect_not "$(cat "$FAKEOPKG_LOG")" '^update$' "external refresh mode leaves downloads to the scheduler"
 rm -f "$FAKEOPKG_LISTSDIR/extra.sig"
+
+# A feed that is gone for good (update fails, no list) must not hide a
+# security update of the others, nor load all lists every 4 minutes.
+rm -f "$OPKG_STATE"
+: > "$FAKEOPKG_LOG"
+ol_red=0
+for ol in 1 2 3 4; do
+    # shellcheck disable=SC2086
+    out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" OPKG_CONF_DIR="$TMP/opkgconf/custom" \
+        FAKEOPKG_UPDATE_RC=1 FAKEOPKG_UPGRADABLE="$TESTDIR/opkg/data/upgradable-critical.txt" \
+        $TESTSH "$REPO/extensions/opkg/opkg.sh")
+    if printf '%s\n' "$out" | grep -q '^status testhost\.opkg red .*(2 critical), package lists incomplete$'; then
+        ol_red=$((ol_red + 1))
+    fi
+    [ "$ol" -ne 3 ] || opkg_ago 301
+done
+expect "$ol_red" '^4$' "critical updates stay red while one feed has no list"
+expect "$(opkg_updates)" '^2$' "a failed update is repeated after 5 minutes, not in every run"
+expect "$out" '^&yellow opkg update failed \(2 time\(s\), last try 0 minute\(s\) ago, next one in 10 minute\(s\)\)' \
+    "the status says when the next try is due"
+opkg_ago 301
+# shellcheck disable=SC2086
+out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" OPKG_CONF_DIR="$TMP/opkgconf/custom" \
+    FAKEOPKG_UPDATE_RC=1 $TESTSH "$REPO/extensions/opkg/opkg.sh")
+expect "$(opkg_updates)" '^2$' "the wait doubles with every failure"
+expect "$out" 'last try 5 minute\(s\) ago, next one in 5 minute' "a run without a try shows the time left"
+expect "$out" '^    .*opkg_download: Failed to download' "and still shows why the last one failed"
+printf 'try %s 40\n' "$(($(date +%s) - 3601))" > "$OPKG_STATE"
+# shellcheck disable=SC2086
+out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" OPKG_CONF_DIR="$TMP/opkgconf/custom" \
+    FAKEOPKG_UPDATE_RC=1 $TESTSH "$REPO/extensions/opkg/opkg.sh")
+expect "$(opkg_updates)" '^3$' "the wait never exceeds OPKG_RETRY (60 minutes)"
+printf 'try %s 3\n' "$(($(date +%s) + 9999))" > "$OPKG_STATE"
+# shellcheck disable=SC2086
+out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" OPKG_CONF_DIR="$TMP/opkgconf/custom" \
+    FAKEOPKG_UPDATE_RC=1 $TESTSH "$REPO/extensions/opkg/opkg.sh")
+expect "$(opkg_updates)" '^4$' "a time in the future (clock set back) does not block the update"
+
+# GNU wget gives the lists the date they have on the server, so they look
+# months old right after "opkg update": one update a day all the same.
+touch "$FAKEOPKG_LISTSDIR/extra"
+rm -f "$OPKG_STATE"
+: > "$FAKEOPKG_LOG"
+touch -t 202001010000 "$FAKEOPKG_LISTSDIR/base" "$FAKEOPKG_LISTSDIR/extra"
+for ol in 1 2 3; do
+    # shellcheck disable=SC2086
+    out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" OPKG_CONF_DIR="$TMP/opkgconf/custom" \
+        FAKEOPKG_DATE=202001010000 $TESTSH "$REPO/extensions/opkg/opkg.sh")
+done
+expect "$(opkg_updates)" '^1$' "lists dated by the server are not refreshed in every run"
+expect "$out" '^status testhost\.opkg green ' "and do not count as stale after a successful update"
+opkg_ago 86401
+# shellcheck disable=SC2086
+out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" OPKG_CONF_DIR="$TMP/opkgconf/custom" \
+    FAKEOPKG_DATE=202001010000 $TESTSH "$REPO/extensions/opkg/opkg.sh")
+expect "$(opkg_updates)" '^2$' "they are refreshed again after OPKG_MAXAGE hours"
+rm -f "$FAKEOPKG_LISTSDIR/extra" "$OPKG_STATE"
 
 # An inventory with no matching list is incomplete even if old files
 # from previously configured feeds still exist.
@@ -1738,6 +1808,7 @@ expect "$out" '^status testhost\.opkg red ' \
 
 # "opkg update" fails but old (stale) lists exist: warn, but still
 # evaluate the old lists
+rm -f "$OPKG_STATE"
 touch -t 202001010000 "$FAKEOPKG_LISTSDIR/base"
 # shellcheck disable=SC2086
 out=$(FAKEOPKG_UPDATE_RC=1 \
@@ -1752,6 +1823,7 @@ expect "$out" '&yellow luci-base ' \
 
 # A failed refresh can lose a list, so check the files again rather
 # than evaluating the inventory that was usable before the attempt.
+rm -f "$OPKG_STATE"
 : > "$FAKEOPKG_LOG"
 # shellcheck disable=SC2086
 out=$(FAKEOPKG_UPDATE_RC=1 FAKEOPKG_DROP_LIST=base $TESTSH "$REPO/extensions/opkg/opkg.sh")
@@ -1782,6 +1854,7 @@ expect_not "$(cat "$FAKEOPKG_LOG")" '^update$' \
     "OPKG_UPDATE=never never calls opkg update"
 
 # OPKG_UPDATE=never + stale lists: warn about the age, evaluate anyway
+rm -f "$OPKG_STATE"
 mkdir -p "$FAKEOPKG_LISTSDIR"
 touch -t 202001010000 "$FAKEOPKG_LISTSDIR/base"
 # shellcheck disable=SC2086
@@ -1828,7 +1901,8 @@ expect "$out" '^status testhost\.opkg clear ' \
     "missing opkg reports clear, not red"
 expect "$out" 'opkg not found' "missing opkg hint present"
 
-unset OPKG_CFG FAKEOPKG_LOG
+rm -f "$OPKG_STATE"
+unset OPKG_CFG FAKEOPKG_LOG OPKG_STATE
 
 # ----------------------------------------------------------------------
 echo "--- dnf ---"

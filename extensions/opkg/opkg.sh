@@ -12,7 +12,8 @@
 # The package lists live in RAM on OpenWrt (/tmp) and are gone after
 # every reboot, so by default this extension runs "opkg update"
 # itself whenever the lists are missing or older than OPKG_MAXAGE
-# hours (set OPKG_UPDATE=never to leave that to somebody else).
+# hours (set OPKG_UPDATE=never to leave that to somebody else). A small
+# state file remembers when that last worked.
 #
 # Hosts without opkg (Debian/EL/FreeBSD) report "clear".
 #
@@ -20,7 +21,7 @@
 # (see the shipped opkg.cfg; the config file wins over the
 # environment).
 
-# Version: 1.1.1 (2026-12-22)
+# Version: 1.2.0 (2026-12-22)
 
 set -u
 
@@ -51,6 +52,7 @@ OPKG_CRITICAL="${OPKG_CRITICAL:-dropbear* *openssl* *ssl* *tls* wpad* hostapd* d
 OPKG_CONF="${OPKG_CONF:-/etc/opkg.conf}"
 OPKG_LISTSDIR="${OPKG_LISTSDIR:-}"  # empty: lists_dir from OPKG_CONF
 OPKG_TIMEOUT="${OPKG_TIMEOUT:-180}" # seconds for "opkg update", 0 = off
+OPKG_RETRY="${OPKG_RETRY:-60}"      # longest wait after failed updates, minutes
 OPKG_LIFETIME="${OPKG_LIFETIME:-30}" # minutes the status stays valid
 
 # Own subdirectory since 0.20.0 ($XYMONHOME/etc is shared with the
@@ -70,6 +72,7 @@ COLUMN="$OPKG_COLUMN"
 # the built-in defaults instead.
 case "$OPKG_MAXAGE" in ''|*[!0-9]*) OPKG_MAXAGE=24 ;; esac
 case "$OPKG_TIMEOUT" in ''|*[!0-9]*) OPKG_TIMEOUT=180 ;; esac
+case "$OPKG_RETRY" in ''|*[!0-9]*) OPKG_RETRY=60 ;; esac
 # 30 minutes is Xymon's own default: a plain "status" then.
 case "$OPKG_LIFETIME" in
     ''|*[!0-9]*|0|30) LIFE="" ;;
@@ -170,22 +173,71 @@ any_stale() {
     ' feedfile="$WORKDIR/feeds" "$WORKDIR/feeds" "$WORKDIR/old"
 }
 
-# lists_state -> missing|incomplete|fresh|stale. Age check without stat(1) (not
-# portable): create a reference file OPKG_MAXAGE hours old and ask
-# find -newer. Both date variants are tried - GNU and BusyBox take
-# -d @epoch, FreeBSD takes -r epoch (in that order on purpose: GNU
+# What earlier runs did, in $XYMONTMP/opkg.<host>.state:
+#   ok EPOCH     last successful "opkg update"
+#   try EPOCH N  last failed one, and how many failed in a row
+#   msg TEXT     its last lines
+# The time of the download cannot be read from the lists: opkg fetches
+# them with "wget", and GNU wget sets the date the file has on the
+# server - for a release feed that is months ago, i.e. the lists would
+# be stale right after the update, in every run. (The ctime would do,
+# but OpenWrt's BusyBox has neither find -ctime nor stat.)
+STATEFILE="${XYMONTMP}/opkg.${MACHINE}.state"
+NOW=$(date +%s)
+
+# state_time KEY -> its time, or 0. A time in the future (a router has no
+# clock until NTP sets it) is as good as none.
+state_time() {
+    st_t=$(awk -v k="$1" '$1 == k && $2 ~ /^[0-9]+$/ { print $2; exit }' "$STATEFILE" 2>/dev/null)
+    if [ -n "$st_t" ] && [ "$st_t" -le "$NOW" ]; then echo "$st_t"; else echo 0; fi
+}
+LAST_OK=$(state_time ok)
+LAST_TRY=$(state_time try)
+FAILS=0
+: > "$WORKDIR/update.msg"
+if [ "$LAST_TRY" -gt 0 ]; then
+    FAILS=$(awk '$1 == "try" && $3 ~ /^[0-9]+$/ { print $3; exit }' "$STATEFILE")
+    FAILS=${FAILS:-1}
+    awk '/^msg / { print substr($0, 5) }' "$STATEFILE" > "$WORKDIR/update.msg"
+fi
+
+# save_state - best effort: without it only the waiting time is lost.
+save_state() {
+    ss_tmp=$(umask 077; mktemp "${STATEFILE}.XXXXXX") || return 0
+    if ! {
+        [ "$LAST_OK" -eq 0 ] || printf 'ok %s\n' "$LAST_OK"
+        if [ "$LAST_TRY" -gt 0 ]; then
+            printf 'try %s %s\n' "$LAST_TRY" "$FAILS"
+            sed 's/^/msg /' "$WORKDIR/update.msg"
+        fi
+    } > "$ss_tmp" || ! mv "$ss_tmp" "$STATEFILE"; then
+        rm -f -- "$ss_tmp"
+    fi
+}
+
+# lists_state -> missing|incomplete|stale|fresh: no list at all, none for
+# some of the configured feeds, too old, or fine. Age check without
+# stat(1) (not portable): create a reference file OPKG_MAXAGE hours old
+# and ask find -newer. Both date variants are tried - GNU and BusyBox
+# take -d @epoch, FreeBSD takes -r epoch (in that order on purpose: GNU
 # date -r means "mtime of file"). If no variant works, "stale" is the
 # conservative answer.
 lists_state() {
     if [ -s "${WORKDIR}/feeds" ]; then
         : > "${WORKDIR}/missing"
+        ls_have=no
         while IFS= read -r ls_feed; do
             # A leftover signature is not a package list.
-            if [ ! -f "${OPKG_LISTSDIR}/${ls_feed}" ] || [ ! -r "${OPKG_LISTSDIR}/${ls_feed}" ]; then
+            if [ -f "${OPKG_LISTSDIR}/${ls_feed}" ] && [ -r "${OPKG_LISTSDIR}/${ls_feed}" ]; then
+                ls_have=yes
+            else
                 printf '%s\n' "${ls_feed}" >> "${WORKDIR}/missing"
             fi
         done < "${WORKDIR}/feeds"
-        if [ -s "${WORKDIR}/missing" ]; then
+        if [ "$ls_have" = no ]; then
+            echo missing
+            return
+        elif [ -s "${WORKDIR}/missing" ]; then
             echo incomplete
             return
         fi
@@ -193,11 +245,13 @@ lists_state() {
         echo missing
         return
     fi
-    if [ "$OPKG_MAXAGE" -eq 0 ]; then
+    # Every feed was downloaded by an "opkg update" of this extension less
+    # than OPKG_MAXAGE hours ago, whatever date the files carry.
+    if [ "$OPKG_MAXAGE" -eq 0 ] || [ $((LAST_OK + OPKG_MAXAGE * 3600)) -gt "$NOW" ]; then
         echo fresh
         return
     fi
-    ls_cutoff=$(( $(date +%s) - OPKG_MAXAGE * 3600 ))
+    ls_cutoff=$((NOW - OPKG_MAXAGE * 3600))
     ls_stamp=$(date -d "@$ls_cutoff" +%Y%m%d%H%M.%S 2>/dev/null) \
         || ls_stamp=$(date -r "$ls_cutoff" +%Y%m%d%H%M.%S 2>/dev/null) \
         || ls_stamp=""
@@ -220,52 +274,98 @@ run_update() {
     fi
 }
 
+# retry_minutes - how long to wait after FAILS failed updates in a row:
+# 5, 10, 20 ... up to OPKG_RETRY minutes. "opkg update" always loads the
+# lists of all feeds, so a feed that is gone for good must not make it
+# run every 4 minutes; the short start is for a router whose uplink
+# comes up after the first run.
+retry_minutes() {
+    rm_n=$FAILS
+    rm_min=5
+    while [ "$rm_n" -gt 1 ] && [ "$rm_min" -lt "$OPKG_RETRY" ]; do
+        rm_min=$((rm_min * 2))
+        rm_n=$((rm_n - 1))
+    done
+    [ "$rm_min" -le "$OPKG_RETRY" ] || rm_min=$OPKG_RETRY
+    echo "$rm_min"
+}
+
 STATE=$(lists_state)
-UPDATE_FAILED=no
 UPDATE_RAN=no
 
-if [ "$STATE" != "fresh" ] && [ "$OPKG_UPDATE" = "auto" ]; then
+if [ "$STATE" != "fresh" ] && [ "$OPKG_UPDATE" = "auto" ] &&
+   { [ "$FAILS" -eq 0 ] || [ $((LAST_TRY + $(retry_minutes) * 60)) -le "$NOW" ]; }; then
     UPDATE_RAN=yes
-    run_update > "$WORKDIR/update.out" 2>&1 || UPDATE_FAILED=yes
+    fails_before=$FAILS
+    run_update > "$WORKDIR/update.out" 2>&1
+    rc=$?
+    NOW=$(date +%s)
+    if [ "$rc" -eq 0 ]; then
+        LAST_OK=$NOW
+        LAST_TRY=0
+        FAILS=0
+        : > "$WORKDIR/update.msg"
+    else
+        LAST_TRY=$NOW
+        FAILS=$((FAILS + 1))
+        tail -n 3 "$WORKDIR/update.out" > "$WORKDIR/update.msg"
+        [ -s "$WORKDIR/update.msg" ] || echo "exit code $rc, no output" > "$WORKDIR/update.msg"
+    fi
     STATE=$(lists_state)
+    # Successful, but a list is not there: wait before the next try, too.
+    if [ "$rc" -eq 0 ]; then
+        case "$STATE" in missing|incomplete)
+            LAST_TRY=$NOW
+            FAILS=$((fails_before + 1))
+            echo "exit code 0, but not all package lists are there" > "$WORKDIR/update.msg" ;;
+        esac
+    fi
+    save_state
 fi
 
 NOTES="$WORKDIR/notes"
 : > "$NOTES"
 NOTECOLOR=green
 
-if [ "$UPDATE_FAILED" = "yes" ]; then
+if [ "$STATE" != "fresh" ] && [ "$OPKG_UPDATE" = "auto" ] && [ "$FAILS" -gt 0 ]; then
+    un_age=$(((NOW - LAST_TRY) / 60))
+    un_next=$(($(retry_minutes) - un_age))
     {
-        printf '&yellow opkg update failed - the reported state may be outdated. Last lines:\n'
-        tail -n 3 "$WORKDIR/update.out" | sed 's/^/    /'
+        printf '&yellow opkg update failed (%s time(s), last try %s minute(s) ago, next one in %s minute(s)) - the reported state may be outdated. Last lines:\n' \
+            "$FAILS" "$un_age" "$un_next"
+        sed 's/^/    /' "$WORKDIR/update.msg"
         printf '\n'
     } >> "$NOTES"
     NOTECOLOR=yellow
 elif [ "$STATE" = "stale" ]; then
-    if [ "${OPKG_UPDATE}" = never ]; then
-        printf '&yellow package lists are older than %s hour(s) and OPKG_UPDATE=never - the reported state may be outdated.\n\n' \
-            "${OPKG_MAXAGE}" >> "${NOTES}"
-    else
-        printf '&yellow package lists are still older than %s hour(s) after opkg update.\n\n' "${OPKG_MAXAGE}" >> "${NOTES}"
-    fi
+    printf '&yellow package lists are older than %s hour(s) and OPKG_UPDATE=never - the reported state may be outdated.\n\n' \
+        "${OPKG_MAXAGE}" >> "${NOTES}"
     NOTECOLOR=yellow
 fi
 
-if [ "${STATE}" = missing ] || [ "${STATE}" = incomplete ]; then
+NEVERHINT='OPKG_UPDATE=never is set, so this extension does not download them itself.
+Run "opkg update" (e.g. from cron) or set OPKG_UPDATE=auto.'
+
+if [ "${STATE}" = missing ]; then
     {
         cat "$NOTES"
-        if [ "${STATE}" = incomplete ]; then
-            printf '&yellow missing or unreadable package lists for configured feeds in %s:\n' "${OPKG_LISTSDIR}"
-            sort -u "${WORKDIR}/missing" | sed 's/^/    /'
-        else
-            printf '&yellow no opkg package lists found in %s - update status unknown.\n' "${OPKG_LISTSDIR}"
-        fi
-        if [ "$OPKG_UPDATE" != "auto" ]; then
-            printf '\nOPKG_UPDATE=never is set, so this extension does not download them itself.\nRun "opkg update" (e.g. from cron) or set OPKG_UPDATE=auto.\n'
-        fi
+        printf '&yellow no opkg package lists found in %s - update status unknown.\n' "${OPKG_LISTSDIR}"
+        [ "$OPKG_UPDATE" = "auto" ] || printf '\n%s\n' "$NEVERHINT"
     } > "$WORKDIR/final"
     send_report yellow "update status unknown" "$WORKDIR/final"
     exit "$?"
+fi
+
+# One feed without a list must not hide the updates of the others - a
+# pending security update stays red. But "no updates" is no longer true.
+if [ "${STATE}" = incomplete ]; then
+    {
+        printf '&yellow no package list for these configured feeds, their updates are missing below:\n'
+        sort -u "${WORKDIR}/missing" | sed 's/^/    /'
+        [ "$OPKG_UPDATE" = "auto" ] || printf '%s\n' "$NEVERHINT"
+        printf '\n'
+    } >> "$NOTES"
+    NOTECOLOR=yellow
 fi
 
 if ! "$OPKG_BIN" list-upgradable > "$WORKDIR/raw" 2> "$WORKDIR/raw.err"; then
@@ -325,11 +425,16 @@ COLOR=$(worst "$COLOR" "$NOTECOLOR")
 
 if [ "$COUNT" -gt 0 ]; then
     SUMMARY="$COUNT update(s) available ($CRIT critical)"
+elif [ "$STATE" = incomplete ]; then
+    SUMMARY="no updates found"
 else
     SUMMARY="packages up to date"
 fi
+[ "$STATE" != incomplete ] || SUMMARY="$SUMMARY, package lists incomplete"
 
-if [ "$UPDATE_RAN" = "yes" ] && [ "$UPDATE_FAILED" = "no" ]; then
+if [ "$STATE" = incomplete ]; then
+    LISTSNOTE="incomplete"
+elif [ "$UPDATE_RAN" = "yes" ] && [ "$FAILS" -eq 0 ]; then
     LISTSNOTE="refreshed by this run"
 elif [ "$OPKG_MAXAGE" -eq 0 ]; then
     LISTSNOTE="age check disabled"
@@ -345,15 +450,20 @@ fi
         cat "$PKGLINES"
         printf '\n%s package(s) can be upgraded, %s security-relevant.\n' \
             "$COUNT" "$CRIT"
+    elif [ "$STATE" = incomplete ]; then
+        printf '&clear no updates in the package lists that are there\n'
     else
         printf '&green all packages are up to date\n'
     fi
     printf '\nPackage lists: %s (%s)\n' "$OPKG_LISTSDIR" "$LISTSNOTE"
     printf 'Critical patterns: %s\n' "$OPKG_CRITICAL"
-    printf '\n<!--\n'
-    printf 'updates : %s\n' "$COUNT"
-    printf 'critical : %s\n' "$CRIT"
-    printf '%s\n' '-->'
+    # A count without some of the feeds is no value for the graph.
+    if [ "$STATE" != incomplete ]; then
+        printf '\n<!--\n'
+        printf 'updates : %s\n' "$COUNT"
+        printf 'critical : %s\n' "$CRIT"
+        printf '%s\n' '-->'
+    fi
 } > "$WORKDIR/final"
 
 send_report "$COLOR" "$SUMMARY" "$WORKDIR/final"

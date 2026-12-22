@@ -532,9 +532,12 @@ exit 0
   left out silently. Blanks count as "_" in the table and DISK_EXCLUDE.
 - opkg: the leftover list of a removed feed no longer triggers "opkg
   update" in every run (or a permanent warning with OPKG_UPDATE=never).
-  Refresh missing lists even if other feeds are fresh, and report an
-  unknown update count if lists are still incomplete after a refresh.
-  New setting OPKG_LIFETIME for intervals above 30 minutes.
+  Nor do lists downloaded by GNU wget, which carry the date of the
+  server: the time of the last successful update is remembered. A feed
+  without a list is refreshed and named (at least yellow), the updates
+  of the other feeds are still reported. Failed updates are repeated
+  after 5 to 60 minutes (OPKG_RETRY), not in every run. New setting
+  OPKG_LIFETIME for intervals above 30 minutes.
 - xymonext: a state file the user cannot read (left by a run as root)
   no longer empties the table and turns the column green.
 - nfsclient, nfsserver: no stat(1) needed for the state directory; the

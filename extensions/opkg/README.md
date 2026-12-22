@@ -32,10 +32,23 @@ gone after every reboot. The extension therefore:
    a readable list (`src` and `src/gz` lines in `/etc/opkg.conf` and
    `/etc/opkg/*.conf`). A signature alone does not count, and leftover
    lists from removed feeds are ignored,
-3. checks that the lists are available, then parses `opkg list-upgradable`
-   and matches every upgradable package name against the `OPKG_CRITICAL`
-   glob patterns. If lists are still missing, it reports the update
-   count as unknown and names any missing feeds.
+3. parses `opkg list-upgradable`, which only reads the lists already
+   there, and matches every upgradable package name against the
+   `OPKG_CRITICAL` glob patterns. A configured feed without a list is
+   named and turns the column at least yellow; the updates found in the
+   other lists are still reported.
+
+So every run evaluates the local lists, and `opkg update` runs about
+once a day. The time of its last success is kept in
+`$XYMONTMP/opkg.<host>.state`, because the date of the list files does
+not tell: opkg downloads them with `wget`, and GNU wget (package
+`wget-ssl`) gives a file the date it has on the server, which for a
+release feed can be months ago. BusyBox and uclient-fetch do not.
+
+After a failed `opkg update` the next try waits 5 minutes, then 10, 20
+and so on up to `OPKG_RETRY` (60) minutes: `opkg update` always loads the
+lists of all feeds, so a feed that is gone for good must not make it run
+every 4 minutes.
 
 ## Colors
 
@@ -44,9 +57,10 @@ gone after every reboot. The extension therefore:
 | no updates available | `green` |
 | updates available | `yellow` |
 | an update matches an `OPKG_CRITICAL` pattern | `red` |
-| `opkg update` failed (old lists are evaluated if complete) | at least `yellow` |
+| `opkg update` failed (the lists that are there are still evaluated) | at least `yellow` |
 | lists stale and `OPKG_UPDATE=never` | at least `yellow` |
-| one or more required lists unavailable after the refresh or with refresh disabled | `yellow` |
+| no list for some of the configured feeds | at least `yellow`, no graph values |
+| no list at all | `yellow`, "update status unknown" |
 | `opkg list-upgradable` failed | `yellow` |
 | opkg not installed | `clear` |
 
@@ -73,6 +87,7 @@ value set there wins over the environment). See the shipped
 | `OPKG_CONF_DIR` | `/etc/opkg` (the `OPKG_CONF` path without `.conf`) | opkg's directory for additional `*.conf` files, read for feed names |
 | `OPKG_LISTSDIR` | (auto) | package lists directory override |
 | `OPKG_TIMEOUT` | `180` | seconds for `opkg update` (needs `timeout(1)`), below the 4-minute runner interval; `0` = off |
+| `OPKG_RETRY` | `60` | longest wait between two tries after failed updates, in minutes; `0` = try in every run |
 | `OPKG_LIFETIME` | `30` | minutes until the column turns purple without a new status; must exceed the interval of the task |
 
 If setting `OPKG_CONF_DIR` in `opkg.cfg`, export it so the opkg command
@@ -108,8 +123,12 @@ directory):
 
 The extension itself is cheap; `opkg update` only actually runs when
 the lists are missing or older than `OPKG_MAXAGE` hours, so a 4-minute
-runner interval does not hammer the package feeds. (A feed that cannot
-be downloaded is tried again in every run, with a yellow column.)
+runner interval does not hammer the package feeds.
+
+With `OPKG_UPDATE=never` only the file dates are known. If the cron job
+that runs `opkg update` uses GNU wget, let it `touch` the lists
+afterwards (`opkg update && touch /var/opkg-lists/*`) or set
+`OPKG_MAXAGE=0`; otherwise they are reported as too old.
 
 Dry run on the router: `/usr/lib/xymon-standalone/xymon-run.sh -n opkg`
 

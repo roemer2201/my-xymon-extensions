@@ -8,6 +8,8 @@
 #                        creates it and touches a "base" list file
 #   FAKEOPKG_UPDATE_RC   exit code of "update" (default 0); non-zero
 #                        prints realistic download-failure noise
+#   FAKEOPKG_DATE        touch -t date of the lists after a successful
+#                        update, as GNU wget sets it (default: now)
 #   FAKEOPKG_DROP_LIST   list file lost during a failed update
 #   FAKEOPKG_UPGRADABLE  file printed by "list-upgradable" (unset or
 #                        empty: no upgradable packages)
@@ -25,6 +27,9 @@ case "${1:-}" in
         if [ "$rc" -eq 0 ]; then
             mkdir -p "${FAKEOPKG_LISTSDIR:?FAKEOPKG_LISTSDIR must be exported by the test runner}"
             touch "$FAKEOPKG_LISTSDIR/base"
+            if [ -n "${FAKEOPKG_DATE:-}" ]; then
+                touch -t "${FAKEOPKG_DATE}" "$FAKEOPKG_LISTSDIR"/*
+            fi
             echo "Updated list of available packages in $FAKEOPKG_LISTSDIR/base"
         else
             if [ -n "${FAKEOPKG_DROP_LIST:-}" ]; then
