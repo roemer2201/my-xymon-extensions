@@ -275,6 +275,22 @@ for key in 'GET /tr64desc.xml' GetInfo; do
     ok has '^status\+15 powerline3,lan\.wifi red .* - wifi: unreachable$'
     ok test "$(grep -c "${key#GET }" "${FW_LOG}/argv")" -eq 1
 done
+# Devices that are off use up their retries (here 2 x 23 s), but not the
+# time of the device after them: 4 x 46 s would exceed the 180 s budget.
+printf '1000\n' >"${TMP}/clock"
+cp "${PASSFILE}" "${TMP}/deadpass"
+for i in 1 2 3 4; do
+    printf '198.51.100.%s dead%s.lan # fritzwifi\n' "${i}" "${i}"
+    printf 'dead%s.lan - x\n' "${i}" >>"${TMP}/deadpass"
+done >"${TMP}/deadhosts"
+cat "${HERE}/hosts" >>"${TMP}/deadhosts"
+PATH="${clock_path}:${PATH}" FRITZ_TEST_CLOCK_FILE=${TMP}/clock \
+    FRITZ_TEST_REAL_DATE=${clock_date} FRITZ_TEST_LOG_DELAY=23 FRITZ_TEST_SYSLOG=${FW_SYSLOG} \
+    FW_DOWN='198.51.100.1 198.51.100.2 198.51.100.3 198.51.100.4' \
+    run --set FRITZ_WIFI_RUN_BUDGET=180 --set FRITZ_WIFI_MAX_TIME=5 --set FRITZ_WIFI_RETRY_DELAY=0 \
+    --set FRITZ_WIFI_HOSTSCFG="${TMP}/deadhosts" --set FRITZ_WIFI_PASSFILE="${TMP}/deadpass"
+ok test "$(grep -c '^status+15 dead[1-4],lan\.wifi red .* - wifi: unreachable$' "${FW_MESSAGES}")" -eq 4
+ok has '^status\+15 powerline3,lan\.wifi green '
 # Leading zeroes are decimal, including delay and jitter values 08/09.
 printf '1000\n' >"${TMP}/clock"
 PATH="${clock_path}:${PATH}" FRITZ_TEST_CLOCK_FILE=${TMP}/clock \

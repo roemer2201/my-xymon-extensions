@@ -97,7 +97,10 @@ polled after it turn red, and the poll of this box ends. Answers of the
 box (a refused login, a UPnP error) are never retried. A retry starts
 only when the pause and one more request still fit in the run budget.
 The budget is checked again after the pause, in case the process wakes
-late. The success note is emitted only for an HTTP 200 response, never
+late. With several boxes, a retry also leaves 15 seconds of the budget
+to each box still waiting (in sum at most half of the budget), so that
+some boxes that are switched off do not keep the others from being
+polled. The success note is emitted only for an HTTP 200 response, never
 for a refused login or another HTTP/SOAP error. Retry counts, delays and
 jitter settings are decimal, including values with leading zeroes.
 Several failing requests in one poll can therefore leave the last
@@ -186,10 +189,16 @@ time at the reply. "Last update failed" is a note by default: the box
 may keep that value until the next successful update.
 
 **fritzlog** - DeviceInfo GetDeviceLog. Entries are found by their time
-stamp (`dd.mm.yy hh:mm:ss`), so the line layout does not matter. An
-entry is new when it is newer than the newest one seen last time (or at
-that time stamp beyond the number seen there); a log whose newest entry
-is older than the last one seen was reset and becomes a new baseline.
+stamp (`dd.mm.yy hh:mm:ss`), so the line layout does not matter; the
+stamp in `[2 Meldungen seit 01.02.23 06:50:48]`, which the box appends
+to merged repetitions, starts no entry. An entry is new when it was not
+in the log at the last poll. The time stamps are not compared: entries
+written before the box has got the time are dated 01.01.70
+([AVM](https://fritz.com/en/apps/knowledge-base/FRITZ-Box-7490/189_FRITZ-Box-reports-FRITZ-Box-does-not-have-an-internal-clock)),
+and the clock goes back at the end of daylight saving time. The state
+file therefore holds the log of the last poll (mode 0600, unmasked). A
+log that has no entry in common with it and is older as a whole was
+replaced and becomes a new baseline.
 Each new entry is matched against
 `/etc/xymon/my-xymon-extensions-server/fritzbox-log.rules`
 (`category color pattern`, first match wins; see the comments in the
@@ -211,7 +220,8 @@ settings `upnp` (X_AVM-DE_UPnP), `upnp_portmapping` (IGD: devices may
 open ports themselves), `remote_access`/`remote_port`/`letsencrypt`
 (X_AVM-DE_RemoteAccess), `dyndns` and its IPv4/IPv6 status, `myfritz`
 and `myfritz_registered`. IPv6 port sharing (pinholes) is not visible
-over TR-064. A failed settings query warns and keeps the previous
+over TR-064. A failed settings query, or a server error (HTTP 5xx) for
+the UPnP description `/igddesc.xml`, warns and keeps the previous
 baseline (a missing setting is not a change); the mapping count is still
 reported when the mapping list itself was read completely.
 

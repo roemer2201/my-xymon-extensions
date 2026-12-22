@@ -10,7 +10,7 @@
 # login becomes a graph gap, never a zero. Metrics TR-064 does not
 # provide (busy, noise, airtime, retries, throughput) are not created.
 #
-# Version: 1.3.1  (2026-10-22)
+# Version: 1.3.2  (2026-12-22)
 #
 # Program flow:
 # 1. Resolve settings (defaults < config < environment < CLI), validate
@@ -30,7 +30,7 @@
 # Usage: fritz-wifi.sh --config FILE [--host NAME] [--dry-run] [--help]
 set -u
 CONFIG_NAME=fritz-wifi.cfg
-SCRIPT_VERSION=1.3.1
+SCRIPT_VERSION=1.3.2
 
 usage() {
     cat <<'EOF'
@@ -314,11 +314,16 @@ request_time_available() {
 # device reset the connection): true, after the pause, when attempt
 # TRY+1 may follow - retries left and the run budget holds the pause
 # and one more request. HTTP and UPnP errors are answers and never
-# retried.
+# retried. A device that is off costs all its retries (about 50 s with
+# the defaults), so every device still waiting keeps 15 s of the budget,
+# in sum at most half of it: some dead devices must not leave the others
+# unpolled.
 retry_wait() {
     [ "${1}" -le "${FRITZ_WIFI_RETRIES}" ] || return 1
     rw_now=$(date +%s) || return 1
-    [ "$((rw_now + FRITZ_WIFI_RETRY_DELAY + FRITZ_WIFI_MAX_TIME))" -le "${poll_deadline}" ] || return 1
+    rw_keep=$((hosts_left * 15))
+    [ "${rw_keep}" -le "$((FRITZ_WIFI_RUN_BUDGET / 2))" ] || rw_keep=$((FRITZ_WIFI_RUN_BUDGET / 2))
+    [ "$((rw_now + FRITZ_WIFI_RETRY_DELAY + FRITZ_WIFI_MAX_TIME))" -le "$((poll_deadline - rw_keep))" ] || return 1
     log info "${host}: ${2}: ${CURLERR:-transport error} - retry ${1} of ${FRITZ_WIFI_RETRIES} in ${FRITZ_WIFI_RETRY_DELAY} s"
     if [ "${FRITZ_WIFI_RETRY_DELAY}" -ne 0 ]; then
         sleep "${FRITZ_WIFI_RETRY_DELAY}" || return 1
@@ -973,9 +978,11 @@ $(awk '{ printf "[wifi,%s.rrd]\nDS:lambda:GAUGE:600:U:U %s\n", $1, $2 }' "${hw}/
     fi
 }
 
-# Hosts one after another (few devices; a dead one costs at most the
-# connect timeout). fd 3 keeps the list away from curl's stdin.
+# Hosts one after another (few devices; what a dead one may cost: see
+# retry_wait). fd 3 keeps the list away from curl's stdin.
+hosts_left=$(awk 'END { print NR }' "${work}/targets")
 while read -r t_host t_ip <&3; do
+    hosts_left=$((hosts_left - 1))
     poll_host "${t_host}" "${t_ip:-}"
 done 3<"${work}/targets"
 [ "${sent_all}" = 1 ] || exit 1
