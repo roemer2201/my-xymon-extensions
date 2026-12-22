@@ -518,6 +518,35 @@ done
 exit 0
 
 %changelog
+* Tue Dec 22 2026 roemer2201 <r.oliver@web.de> - 0.43.0-1
+- smart: the status text is closed to the server's NCV parser, which
+  made RRD files such as smart,crc.rrd of it, with the values of all
+  disks mixed up (see the server README for how to find and delete
+  them). EXCLUDE is compared with the device path alone, so a pattern
+  ending in "$" works. Auto-discovery takes device paths only, not the
+  first word of a smartctl warning.
+- temp: hwmon sensors with implausible values only no longer hide the
+  thermal zones, and a host without any plausible value is clear, not
+  green.
+- disk: a filesystem whose device name contains blanks (CIFS shares) was
+  left out silently. Blanks count as "_" in the table and DISK_EXCLUDE.
+- opkg: the leftover list of a removed feed no longer triggers "opkg
+  update" in every run (or a permanent warning with OPKG_UPDATE=never).
+  New setting OPKG_LIFETIME for intervals above 30 minutes.
+- xymonext: a state file the user cannot read (left by a run as root)
+  no longer empties the table and turns the column green.
+- nfsclient, nfsserver: no stat(1) needed for the state directory; the
+  BusyBox of OpenWrt has none, so every run but the first was yellow.
+- fritzbox (server): fritzlog reports an entry once, whatever its time
+  stamp says. Entries dated 01.01.70 (box without the time) or from
+  before the end of daylight saving time counted as new in every poll
+  and kept the column yellow. The stamp in "[2 Meldungen seit ...]"
+  starts no entry of its own. A server error for /igddesc.xml is no
+  longer reported as a changed exposure setting.
+- fritzbox, fritz-wifi (server): retries for devices that are off leave
+  time for the devices polled after them.
+- FreeBSD: the package manifest could not be parsed by pkg(8).
+
 * Fri Dec 18 2026 roemer2201 <r.oliver@web.de> - 0.42.0-1
 - nfsclient: new extension, Linux NFS client statistics from
   /proc/self/mountstats without root rights: per mount and per NFS
