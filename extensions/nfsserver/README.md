@@ -75,7 +75,7 @@ rocky8_6, rocky8_8, rocky8_10):
 
 Leave GLOBAL_BYTES at auto there: it uses the totals of the byte sampler
 below when that task runs, and stays off otherwise. GLOBAL_BYTES=yes reads
-the raw 32-bit counters every five minutes and gives no reliable
+the raw 32-bit counters every four minutes and gives no reliable
 throughput. The operation and RPC counters are 32 bit too, but wrap only
 after 2^32 operations.
 
@@ -136,7 +136,7 @@ same nfsserver.cfg and needs no other rights than nfsserver.sh.
   module; the RPC call counter drops without being near 2^32), while
   nfsd's statistics are unavailable, and before they reach 2^52 bytes.
   The first nfsserver run after such a start has nothing to compare with
-  and reports unknown; the next one, five minutes later, has the rate.
+  and reports unknown; the next one, four minutes later, has the rate.
 * The totals go to SAMPLER_DIR every SAMPLER_SAVE seconds (default 10)
   and are removed when the sampler stops. The samples themselves stay
   in shell variables. With SAMPLER_DIR=auto, the totals are published

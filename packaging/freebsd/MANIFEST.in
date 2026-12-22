@@ -6,7 +6,8 @@ www: "https://github.com/roemer2201/my-xymon-extensions"
 maintainer: "r.oliver@web.de"
 prefix: "/usr/local"
 categories: ["net-mgmt"]
-desc: "Custom monitoring tests (extensions) for the Xymon systems monitor.
+desc: <<EOD
+Custom monitoring tests (extensions) for the Xymon systems monitor.
 
 Included extensions:
 * smart - S.M.A.R.T. disk health monitoring for SATA/ATA, NVMe and
@@ -56,8 +57,13 @@ Included extensions:
   a clear status; ships disabled.
 * nfsclient - Linux NFS client statistics per mount and operation
   (/proc/self/mountstats). Linux only: clear on FreeBSD; ships disabled.
+* claude - remaining lifetime of the Claude Code login of an account;
+  ships disabled.
+* xymonext - what the extensions above cost this host: run time, CPU
+  time and bytes sent per test, in one "xymonext" column.
 
 Requires net-mgmt/xymon-client and sysutils/smartmontools (>= 7.0).
 Activation steps (sudoers rule, clientlaunch.d include, server-side
 graphs)
-are documented in share/doc/my-xymon-extensions/."
+are documented in share/doc/my-xymon-extensions/.
+EOD

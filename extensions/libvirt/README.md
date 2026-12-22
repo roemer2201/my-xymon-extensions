@@ -21,7 +21,7 @@ uses one read-only `virsh domstats` query. It needs `virsh` and `timeout`.
    ```
 
 3. Remove `DISABLED` from the `[libvirt]` task in
-   `$XYMONHOME/etc/clientlaunch.d/libvirt.cfg`. The task runs every five
+   `$XYMONHOME/etc/clientlaunch.d/libvirt.cfg`. The task runs every four
    minutes. With the standalone runner, add `libvirt` to `TESTS` instead.
 
 | Color | Condition |

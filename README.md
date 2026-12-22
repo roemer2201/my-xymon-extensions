@@ -149,7 +149,7 @@ It is independent of the client package: install it on the Xymon
 server, the client package on the monitored hosts, both together where
 the server also runs a client (which Debian does by default — `xymon`
 depends on `xymon-client`). They share `/etc/xymon` but no single file:
-the client owns `<name>.cfg` and its `clientlaunch.d` snippets, the
+the client owns `my-xymon-extensions/<name>.cfg` and its `clientlaunch.d` snippets, the
 server package only writes into the three drop-in directories above.
 
 The package never edits `xymonserver.cfg`, `graphs.cfg` or
@@ -305,7 +305,8 @@ through. Set `XYMONEXT_ENABLE="no"` in `xymonext.cfg` (or in
 ## Installing an extension manually
 
 1. Copy `extensions/<name>/<name>.sh` to `$XYMONHOME/ext/` on the client.
-2. Copy the configuration file (if any) to `$XYMONHOME/etc/`.
+2. Copy the configuration file (if any) to
+   `$XYMONHOME/etc/my-xymon-extensions/`.
 3. Add a task section to `$XYMONHOME/etc/clientlaunch.d/<name>.cfg`
    (or directly to `clientlaunch.cfg`) — **not** to `tasks.d`, which
    is the drop-in directory of the *server's* xymonlaunch:

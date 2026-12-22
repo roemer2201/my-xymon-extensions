@@ -13,7 +13,13 @@ make opkg       # on any platform    -> build/opkg/out/*.ipk (OpenWrt/TurrisOS)
 
 deb/rpm/freebsd only build on their own platform (`dpkg-deb`,
 `rpmbuild`, `pkg(8)`); the .ipk is plain tar+gzip and builds anywhere.
-CI builds all of them.
+CI builds all of them except the FreeBSD package (its VM job is
+disabled, see the top-level README, "Testing").
+
+The FreeBSD build needs a ports tree: the `@sample` keyword of
+`freebsd/pkg-plist` is no part of `pkg(8)`, which reads its definition
+from `$PORTSDIR/Keywords/sample.ucl` (default `/usr/ports`;
+`external_keyword()` in pkg's `libpkg/pkg_ports.c`).
 
 All targets except `deb-server` build the **client** package; their
 file list is maintained in exactly one place, `common/stage.sh`, which
@@ -205,7 +211,7 @@ server both of our packages are a realistic combination. dpkg refuses
 to install two packages that ship the same path, so the two file lists
 must stay disjoint:
 
-- client: `/etc/xymon/<name>.cfg` and
+- client: `/etc/xymon/my-xymon-extensions/<name>.cfg` and
   `/etc/xymon/clientlaunch.d/<name>.cfg`
 - server: only the three drop-in directories above
 
