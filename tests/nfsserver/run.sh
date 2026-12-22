@@ -50,6 +50,18 @@ has '^Export /work'
 has '^DS:entries:GAUGE:600:0:U 4535$'
 lacks '^\[(nfsexport|nfsrdma|nfsfiles)'
 [ "$(value nfsserver read)" = U ] || exit 1
+# The second run finds the state directory of the first one. It must be
+# accepted without stat(1), which stock OpenWrt does not have, and refused
+# when others can read it.
+mkdir "$tmp/nostat" && printf '#!/bin/sh\nexit 127\n' > "$tmp/nostat/stat" &&
+    chmod 755 "$tmp/nostat/stat" || exit 1
+realpath=$PATH
+PATH="$tmp/nostat:$realpath"; run
+has '^status nfstest.nfsserver green'
+PATH=$realpath
+chmod 755 "$tmp/nfsserver-nfstest"; run
+has '^status nfstest.nfsserver yellow .* Cannot use private counter state directory$'
+chmod 700 "$tmp/nfsserver-nfstest"
 age; rpc 160
 printf 'rdma 20049\n' >> "$p/fs/nfsd/portlist"
 printf '0\n' > "$p/sys/sunrpc/svc_rdma/rdma_stat_recv"
@@ -304,14 +316,14 @@ fi
 # control UID and filesystem type; chmod still exercises real mode bits.
 (
     NFSSERVER_SHM="$tmp/shm with spaces"
-    REAL_UID=$(id -u) && REAL_STAT=$(command -v stat) || exit 1
+    REAL_UID=$(id -u) && REAL_STAT=$(command -v stat) && REAL_FIND=$(command -v find) || exit 1
     FAKE_UID=999 FAKE_SHM_MAGIC=1021994
     mkdir -m 1777 "$NFSSERVER_SHM" || exit 1
     fakepath="$here/tests/nfsserver/bin:$fakepath"
     PATH=$fakepath FAKE_KERNEL=4.18.0-553.el8_10.x86_64
     NFSSERVER_SAMPLER_ANYPARENT=yes NFSSERVER_SAMPLER_LIMIT=1 NFSSERVER_SAMPLER_SLEEP=true
     export PATH FAKE_KERNEL NFSSERVER_SHM NFSSERVER_SAMPLER_ANYPARENT NFSSERVER_SAMPLER_LIMIT \
-        NFSSERVER_SAMPLER_SLEEP REAL_UID REAL_STAT FAKE_UID FAKE_SHM_MAGIC
+        NFSSERVER_SAMPLER_SLEEP REAL_UID REAL_STAT REAL_FIND FAKE_UID FAKE_SHM_MAGIC
     # shellcheck disable=SC2086 # CI supplies "busybox sh".
     ${TESTSH:-sh} "$here/extensions/nfsserver/nfsserver-sampler.sh" > "$tmp/sampler.log" 2>&1 ||
         { cat "$tmp/sampler.log"; exit 1; }
