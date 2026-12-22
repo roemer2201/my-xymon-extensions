@@ -383,6 +383,33 @@ for key in 'GET /tr64desc.xml' GetInfo; do
     ok status fritzsys red 'unreachable'
     ok test "$(grep -c "${key#GET }" "${FB_LOG}/argv")" -eq 1
 done
+# Boxes that are off use up their retries (here 2 x 23 s), but not the
+# time of the box after them: 4 x 46 s would exceed the 180 s budget.
+printf '1000\n' >"${TMP}/clock"
+cp "${PASSFILE}" "${TMP}/deadpass"
+for i in 1 2 3 4; do
+    printf '198.51.100.%s dead%s.lan # fritzbox\n' "${i}" "${i}"
+    printf 'dead%s.lan monitor x\n' "${i}" >>"${TMP}/deadpass"
+done >"${TMP}/deadhosts"
+cat "${HERE}/hosts" >>"${TMP}/deadhosts"
+PATH="${clock_path}:${PATH}" FRITZ_TEST_CLOCK_FILE=${TMP}/clock \
+    FRITZ_TEST_REAL_DATE=${clock_date} FRITZ_TEST_LOG_DELAY=23 FRITZ_TEST_SYSLOG=${FB_SYSLOG} \
+    FB_DOWN='198.51.100.1 198.51.100.2 198.51.100.3 198.51.100.4' \
+    run --set FRITZBOX_MODULES=sys --set FRITZBOX_RUN_BUDGET=180 --set FRITZBOX_RETRY_DELAY=0 \
+    --set FRITZBOX_HOSTSCFG="${TMP}/deadhosts" --set FRITZBOX_PASSFILE="${TMP}/deadpass"
+ok test "$(grep -c '^status+15 dead[1-4],lan\.fritzsys red .* - System: unreachable$' "${FB_MESSAGES}")" -eq 4
+ok status fritzsys green 'FRITZ!Box 7510 \(UI\), FRITZ!OS 8\.26, up 61d 20h 39m'
+# A late log call can still leave time inside the overall deadline
+# while exhausting the slot reserved for later hosts.
+printf '1000\n' >"${TMP}/clock"
+{ head -n 1 "${TMP}/deadhosts"; cat "${HERE}/hosts"; } >"${TMP}/latehosts"
+PATH="${clock_path}:${PATH}" FRITZ_TEST_CLOCK_FILE=${TMP}/clock \
+    FRITZ_TEST_REAL_DATE=${clock_date} FRITZ_TEST_LOG_DELAY=6 FRITZ_TEST_SYSLOG=${FB_SYSLOG} \
+    FB_DOWN='198.51.100.1' run --set FRITZBOX_MODULES=sys --set FRITZBOX_RUN_BUDGET=20 \
+    --set FRITZBOX_MAX_TIME=5 --set FRITZBOX_RETRY_DELAY=0 \
+    --set FRITZBOX_HOSTSCFG="${TMP}/latehosts" --set FRITZBOX_PASSFILE="${TMP}/deadpass"
+ok test "$(grep -c 'http://198\.51\.100\.1:[^ ]*/tr64desc.xml' "${FB_LOG}/argv")" -eq 1
+ok status fritzsys green 'FRITZ!Box 7510 \(UI\), FRITZ!OS 8\.26, up 61d 20h 39m'
 # Decimal settings with leading zeroes must not enter shell octal
 # arithmetic. The synthetic sleep keeps jitter and retry tests instant.
 printf '1000\n' >"${TMP}/clock"
@@ -609,6 +636,20 @@ ok has '^    link capacity    down=268\.3 up=47\.4 Mbit/s \[TR-064\]$'
 ok lacks '^Settings: .*upnp_portmapping'
 FB_NOIGD=1 run --set FRITZBOX_MODULES=wan --set FRITZBOX_WAN_MODE=igd
 ok status fritzwan clear 'UPnP status info disabled'
+# A server error is not "disabled": no false exposure change, the
+# baseline stays; fritzwan says so where it depends on UPnP.
+rm -f "${STATE}/fritz.box.fw"
+run --set FRITZBOX_MODULES=fw
+FB_NOIGD=503 run --set FRITZBOX_MODULES='wan fw'
+ok status fritzwan green 'Up.*'
+ok status fritzfw yellow '1 port mapping\(s\), exposure settings incomplete'
+ok has '^&yellow UPnP description /igddesc\.xml failed \(HTTP 503\) - exposure settings incomplete$'
+ok lacks 'exposure settings changed'
+ok rrd fritzfw portmaps 1
+run --set FRITZBOX_MODULES=fw
+ok status fritzfw green '1 port mapping\(s\)'
+FB_NOIGD=503 run --set FRITZBOX_MODULES=wan --set FRITZBOX_WAN_MODE=igd
+ok status fritzwan yellow 'UPnP error'
 
 # --- fritzdsl: low margin, missing service ---------------------------------------
 over wandslifconfig1__GetInfo.xml 's|<NewDownstreamNoiseMargin>90<|<NewDownstreamNoiseMargin>25<|'
@@ -631,9 +672,97 @@ printf 'last 991231235959 1\n' >"${STATE}/fritz.box.log"
 run --set FRITZBOX_MODULES=log
 ok status fritzlog green 'new baseline of 10 entries'
 ok state_has log '^last 261017050731 1$'
+# A state without the entries (up to 1.2.1) is compared by time once.
+printf 'last 261017045224 2\n' >"${STATE}/fritz.box.log"
+run --set FRITZBOX_MODULES=log
+ok status fritzlog green '5 new entries'
+run --set FRITZBOX_MODULES=log
+ok status fritzlog green '0 new entries'
 run --set FRITZBOX_MODULES=log --set FRITZBOX_LOG_RULES=/nonexistent
 ok status fritzlog yellow '0 new entries'
 ok has '^&yellow rules file /nonexistent is not readable'
+reset_over
+
+# --- fritzlog: an entry is new once, whatever its time stamp says -------------
+# write_log ENTRY... - the box's log for the next runs, newest first.
+write_log() {
+    mkdir -p "${OVER}"
+    { printf '<s:Envelope><s:Body><u:GetDeviceLogResponse>\n<NewDeviceLog>'
+      printf '%s\n' "$@"
+      printf '</NewDeviceLog>\n</u:GetDeviceLogResponse></s:Body></s:Envelope>\n'
+    } >"${OVER}/deviceinfo__GetDeviceLog.xml"
+}
+l_old='17.10.26 05:07:31 Internetverbindung wurde getrennt.'
+# An empty first poll is a baseline. A broken response in between
+# must not erase it or silently count as another empty log.
+rm -f "${STATE}/fritz.box.log"
+write_log ''
+run --set FRITZBOX_MODULES=log
+ok status fritzlog green 'event log empty'
+printf '<s:Envelope><s:Body><u:GetDeviceLogResponse/></s:Body></s:Envelope>\n' \
+    >"${OVER}/deviceinfo__GetDeviceLog.xml"
+run --set FRITZBOX_MODULES=log
+ok status fritzlog yellow 'invalid event log response'
+write_log '17.10.26 00:17:21 First event after empty log.'
+run --set FRITZBOX_MODULES=log
+ok status fritzlog yellow '1 new entry'
+ok rrd fritzlog unmatched 1
+
+# Entries from before the first NTP answer are dated 01.01.70 and stay in
+# the log: reported by the next poll, not by every one after it.
+rm -f "${STATE}/fritz.box.log"
+write_log "${l_old}"
+run --set FRITZBOX_MODULES=log
+ok status fritzlog green 'baseline of 1 entries'
+write_log '17.10.26 09:01:10 Internetverbindung wurde getrennt.' \
+    '01.01.70 01:00:25 DSL ist bereit.' "${l_old}"
+NOW=$((N0 + 240)) run --set FRITZBOX_MODULES=log
+ok status fritzlog yellow '2 new entries'
+ok has '^&yellow 01\.01\.70 01:00:25 \[unmatched\] DSL ist bereit\.'
+ok rrd fritzlog unmatched 1
+NOW=$((N0 + 480)) run --set FRITZBOX_MODULES=log
+ok status fritzlog yellow '0 new entries'
+ok has 'DSL ist bereit\. \(56 min left\)$'
+ok rrd fritzlog unmatched 0
+NOW=$((N0 + 4000)) run --set FRITZBOX_MODULES=log
+ok status fritzlog green '0 new entries'
+# A box that has not got the time yet: only 01.01.70 entries.
+rm -f "${STATE}/fritz.box.log"
+write_log '01.01.70 01:00:25 DSL ist bereit.'
+run --set FRITZBOX_MODULES=log
+ok status fritzlog green 'baseline of 1 entries'
+run --set FRITZBOX_MODULES=log
+ok status fritzlog green '0 new entries'
+# End of daylight saving time: 02:05 follows 02:50. The new entry counts,
+# the one from before the change does not come back.
+rm -f "${STATE}/fritz.box.log"
+write_log '25.10.26 02:50:00 Meldung A.'
+run --set FRITZBOX_MODULES=log
+write_log '25.10.26 02:05:00 Meldung B.' '25.10.26 02:50:00 Meldung A.'
+NOW=$((N0 + 240)) run --set FRITZBOX_MODULES=log
+ok status fritzlog yellow '1 new entry'
+ok has '^&yellow 25\.10\.26 02:05:00 \[unmatched\] Meldung B\.'
+ok lacks '^&yellow .*Meldung A'
+NOW=$((N0 + 480)) run --set FRITZBOX_MODULES=log
+ok status fritzlog yellow '0 new entries'
+# Equal entries of the same second are counted.
+write_log '25.10.26 02:05:00 Meldung B.' '25.10.26 02:05:00 Meldung B.' '25.10.26 02:50:00 Meldung A.'
+NOW=$((N0 + 720)) run --set FRITZBOX_MODULES=log
+ok status fritzlog yellow '1 new entry'
+# An empty answer reports nothing and forgets nothing.
+write_log ''
+run --set FRITZBOX_MODULES=log
+write_log '25.10.26 02:05:00 Meldung B.' '25.10.26 02:05:00 Meldung B.' '25.10.26 02:50:00 Meldung A.'
+NOW=$((N0 + 960)) run --set FRITZBOX_MODULES=log
+ok status fritzlog yellow '0 new entries'
+# The box merges repetitions; the stamp in the brackets starts no entry.
+write_log '26.10.26 09:05:00 Internetverbindung wurde getrennt. [2 Meldungen seit 26.10.26 09:01:00]' \
+    '25.10.26 02:50:00 Meldung A.'
+NOW=$((N0 + 9000)) run --set FRITZBOX_MODULES=log
+ok status fritzlog green '1 new entry'
+ok has '^  &green 26\.10\.26 09:05:00 \[wan_down\] \(new\) .* \[2 Meldungen seit 26\.10\.26 09:01:00\]$'
+ok rrd fritzlog wan_down 1
+ok rrd fritzlog unmatched 0
 reset_over
 
 # --- fritzlog: long texts end after 300 bytes, never inside a UTF-8
@@ -653,6 +782,9 @@ ok has '^  &yellow 18\.10\.26 00:11:00 \[unmatched\] \(new\) y{290} x\.x\.x\.x$'
 ok has '^&yellow 18\.10\.26 00:12:00 \[unmatched\] x{270} \(60 min left\)$'
 ok has '^&yellow 18\.10\.26 00:11:00 \[unmatched\] y{270} \(60 min left\)$'
 ok lacks '203\.0\.113'
+ok not grep -q '203\.0\.113\.250' "${STATE}/fritz.box.log"
+NOW=$((N0 + 240)) run --set FRITZBOX_MODULES=log --set FRITZBOX_MASK=1
+ok status fritzlog yellow '0 new entries'
 reset_over
 
 # --- failed DSL statistics must not become a zero counter baseline ---------

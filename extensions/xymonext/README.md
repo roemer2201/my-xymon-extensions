@@ -122,6 +122,9 @@ The graphs need a one-time setup on the Xymon server — see
   time; it is rebuilt on the next run. On OpenWrt it lives in the RAM
   disk and is empty again after a reboot, which only means the table
   fills up again test by test.
+- A run by hand as root leaves a file there that the Xymon user cannot
+  read. The report leaves such a file out and names it; delete it, or
+  run the tests by hand as the Xymon user (`sudo -u xymon ...`).
 - `xymonext.sh` and `xymonext-send.sh` are infrastructure, not tests:
   the standalone runner skips them when it runs "all" extensions, and
   they must not be listed in `TESTS`.

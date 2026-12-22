@@ -20,7 +20,7 @@
 # (see the shipped disk.cfg; the config file wins over the
 # environment).
 
-# Version: 1.0.1 (2026-10-18)
+# Version: 1.0.2 (2026-12-22)
 
 set -u
 
@@ -135,8 +135,18 @@ if ! command -v "$DISK_DF" >/dev/null 2>&1; then
     clear_report "df not found on this host (looked for \"${DISK_DF}\")."
 fi
 
-"${DISK_DF}" -P -k > "${WORKDIR}/df.out" 2> "${WORKDIR}/df.err"
+"${DISK_DF}" -P -k > "${WORKDIR}/df.raw" 2> "${WORKDIR}/df.err"
 DFRC=$?
+
+# The device may contain blanks (CIFS: "//nas/My Share"), so find the
+# four numeric columns instead of counting fields from the left. Blanks
+# in the device become "_": the server's disk parser counts fields too.
+awk '
+    match($0, /[ \t]+[0-9]+[ \t]+-?[0-9]+[ \t]+-?[0-9]+[ \t]+[0-9]+%[ \t]+\//) {
+        dev = substr($0, 1, RSTART - 1)
+        gsub(/[ \t]/, "_", dev)
+        print dev substr($0, RSTART)
+    }' "${WORKDIR}/df.raw" > "${WORKDIR}/df.out"
 
 COLOR=green
 COUNT=0

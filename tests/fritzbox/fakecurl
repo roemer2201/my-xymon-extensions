@@ -10,7 +10,8 @@
 #   FB_LOG       log directory
 #   FB_USER/FB_PASS  expected credentials (401 otherwise)
 #   FB_DOWN      host names/IPs that refuse connections (curl exit 7)
-#   FB_NOIGD=1   /igddesc.xml answers 404 (UPnP status info disabled)
+#   FB_NOIGD=1   /igddesc.xml answers 404 (UPnP status info disabled);
+#                any other number is used as the HTTP code itself
 #   FB_FLAKY     "KEY N": the first N requests for KEY (a SOAP action,
 #                or "GET /path") fail like a reset connection (curl 56)
 #
@@ -89,7 +90,12 @@ if [ -z "$data" ]; then
     printf 'GET %s\n' "${path%%\?*}" >>"${FB_LOG}/actions"
     case "$path" in
         /tr64desc.xml) respond 200 "$(pick tr64desc.xml)" ;;
-        /igddesc.xml) [ "${FB_NOIGD:-0}" = 0 ] || respond 404 ''; respond 200 "$(pick igddesc.xml)" ;;
+        /igddesc.xml)
+            case "${FB_NOIGD:-0}" in
+                0) respond 200 "$(pick igddesc.xml)" ;;
+                1) respond 404 '' ;;
+                *) respond "${FB_NOIGD}" '' ;;
+            esac ;;
         /devicehostlist.lua\?sid=0123456789abcdef) respond 200 "$(pick hostlist.xml)" ;;
     esac
     respond 404 ''

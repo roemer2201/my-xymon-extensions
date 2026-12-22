@@ -220,6 +220,46 @@ expect_not "$(cat "$TMP/smart.testhost.state" 2>/dev/null)" '^S ZFN1TEST ' \
 # Status display must not contain NCV-style "name : value" lines other
 # than in the data section (they would pollute the RRDs).
 expect "$out" 'pending=8' "status section uses key=value, not key : value"
+# "=" is a separator for the NCV parser too, so the status is fenced off:
+# "crc=3 pending=8 ..." would become a smart,crc.rrd shared by all disks.
+# smart_status <output> -> the status message without the data message.
+smart_status() {
+    printf '%s\n' "$1" | awk '/^data / { exit } { print }'
+}
+expect_not "$(ncv_view "$(smart_status "$out")")" '[^ ]' \
+    "nothing of the smart status reaches the NCV parser"
+expect "$(ncv_view "$out")" '^ZFN1TEST_temp : 39$' \
+    "the smart data message stays visible to the NCV parser"
+
+# EXCLUDE matches the device path, also with a pattern anchored at its end.
+for sm_ex in '^/dev/tsda$' '/dev/tsd[a]$|^/dev/tmmc1$'; do
+    { cat "$TESTDIR/smart/smart_test.cfg"; printf "EXCLUDE='%s'\n" "$sm_ex"; } > "$TMP/smart-exclude.cfg"
+    # shellcheck disable=SC2086
+    out=$(SMART_CFG="$TMP/smart-exclude.cfg" $TESTSH "$REPO/extensions/smart/smart.sh")
+    expect_not "$out" '/dev/tsda' "EXCLUDE='$sm_ex' leaves tsda out"
+    expect "$out" '&green /dev/tsdc - ' "EXCLUDE='$sm_ex' keeps the other disks"
+done
+expect_not "$out" '/dev/tmmc1' "EXCLUDE covers the eMMC device in the same pattern"
+rm -f "$TMP/smart-exclude.cfg"
+
+# Auto-discovery takes device paths only, not the words of a warning.
+cat > "$TMP/smart-scan" <<'EOF'
+#!/bin/sh
+case "$*" in
+    *--scan*)
+        echo "/dev/tsdc -d scsi # /dev/tsdc, SCSI device"
+        echo "smartctl: a warning on stderr" >&2
+        echo "/dev/tsda: a diagnostic prefixed by a device name" >&2 ;;
+    *) exec "$FAKESMARTCTL" "$@" ;;
+esac
+EOF
+chmod +x "$TMP/smart-scan"
+printf 'SMARTCTL="%s"\nUSE_SUDO="no"\nMMC_DEVICES="none"\n' "$TMP/smart-scan" > "$TMP/smart-scan.cfg"
+# shellcheck disable=SC2086
+out=$(SMART_CFG="$TMP/smart-scan.cfg" $TESTSH "$REPO/extensions/smart/smart.sh")
+expect "$out" '^status testhost\.smart green ' "a scan warning is no unreadable disk"
+expect "$out" '^Checked 1 device\(s\)' "only the device path of the scan is checked"
+rm -f "$TMP/smart-scan" "$TMP/smart-scan.cfg"
 
 # eMMC present but mmc-utils not installed: per-device clear hint,
 # the column itself keeps the color of the checkable devices.
@@ -925,6 +965,29 @@ expect_not "$view" 'mt7915' \
 expect "$view" '^cwl_thermal_temp1 : 62\.2$' \
     "the plausible sensor is still graphed"
 
+# Only garbage from hwmon: it must neither hide the thermal zone nor
+# pass for a healthy host.
+mkdir -p "$TMP/temp-stuck/hwmon0" "$TMP/temp-zone/thermal_zone0"
+echo mt7915_wifi0 > "$TMP/temp-stuck/hwmon0/name"
+echo 491000 > "$TMP/temp-stuck/hwmon0/temp1_input"
+echo cpu_thermal > "$TMP/temp-zone/thermal_zone0/type"
+echo 97000 > "$TMP/temp-zone/thermal_zone0/temp"
+# shellcheck disable=SC2086
+out=$(TEMP_HWMON_DIR="$TMP/temp-stuck" TEMP_THERMAL_DIR="$TMP/temp-zone" \
+    $TESTSH "$REPO/extensions/temp/temp.sh")
+expect "$out" '^status testhost\.temp red ' \
+    "thermal zone is used when hwmon delivers only implausible values"
+expect "$out" '^cpu_thermal : 97\.0$' "that thermal zone is graphed"
+expect "$out" '&clear mt7915_wifi0_temp1 = 491\.0 C \(ignored' \
+    "the implausible hwmon sensor is still listed"
+# shellcheck disable=SC2086
+out=$(TEMP_HWMON_DIR="$TMP/temp-stuck" TEMP_THERMAL_DIR="$EMPTYDIR" \
+    $TESTSH "$REPO/extensions/temp/temp.sh")
+expect "$out" '^status testhost\.temp clear ' \
+    "no plausible value at all reports clear, not green"
+expect "$out" 'temperature of this host is unknown' "the clear status says why"
+rm -rf "$TMP/temp-stuck" "$TMP/temp-zone"
+
 # ----------------------------------------------------------------------
 echo "--- la ---"
 LAFIX="$TESTDIR/la/loadavg"
@@ -1191,6 +1254,31 @@ out=$(DISK_DF="$FAKEDF" FAKEDF_OUTPUT="$TESTDIR/disk/data/df-nwa.txt" \
     DISK_COLUMN=df $TESTSH "$REPO/extensions/disk/disk.sh")
 expect "$out" '^status testhost\.df green ' \
     "column name is overridable via DISK_COLUMN"
+
+# Blanks in the device name (CIFS share) must not shift the columns; the
+# table keeps six fields, or the server names the RRD after the wrong one.
+cat > "$TMP/df-blank.txt" <<'EOF'
+Filesystem           1024-blocks      Used Available Capacity Mounted on
+/dev/sda1               10000000   5000000   5000000      50% /
+//nas/My Share          10000000   9900000    100000      99% /mnt/nas
+//nas/A 1 B 2            1000000    100000    900000      10% /mnt/a
+EOF
+# shellcheck disable=SC2086
+out=$(DISK_DF="$FAKEDF" FAKEDF_OUTPUT="$TMP/df-blank.txt" \
+    $TESTSH "$REPO/extensions/disk/disk.sh")
+expect "$out" '^status testhost\.disk red ' \
+    "a full filesystem with a blank in its device name is reported"
+expect "$out" '^&red /mnt/nas 99% used ' "its detail line names the mount point"
+expect "$out" '^//nas/My_Share +10000000 +9900000 +100000 +99% /mnt/nas$' \
+    "blanks in the device become underscores in the table"
+expect "$out" '^&green /mnt/a 10% used ' "numbers in the device name are no columns"
+check_disk_rrds "$out" "disk,root.rrd disk,mnt,nas.rrd disk,mnt,a.rrd" \
+    "devices with blanks feed the right RRDs"
+# shellcheck disable=SC2086
+out=$(DISK_DF="$FAKEDF" FAKEDF_OUTPUT="$TMP/df-blank.txt" DISK_EXCLUDE="//nas/My_*" \
+    $TESTSH "$REPO/extensions/disk/disk.sh")
+expect_not "$out" '/mnt/nas' "DISK_EXCLUDE matches the device with underscores"
+rm -f "$TMP/df-blank.txt"
 
 # df produces nothing usable -> clear
 # shellcheck disable=SC2086
@@ -1503,7 +1591,16 @@ export FAKEOPKG="$TESTDIR/opkg/fakeopkg"
 export FAKEOPKG_LISTSDIR="$TMP/opkg-lists"
 export FAKEOPKG_LOG="$TMP/opkg-calls"
 export OPKG_CFG="$TESTDIR/opkg/opkg_test.cfg"
-unset FAKEOPKG_UPDATE_RC FAKEOPKG_LIST_RC FAKEOPKG_UPGRADABLE 2>/dev/null || true
+unset FAKEOPKG_UPDATE_RC FAKEOPKG_LIST_RC FAKEOPKG_UPGRADABLE FAKEOPKG_DATE 2>/dev/null || true
+OPKG_STATE="$TMP/opkg.testhost.state"
+rm -f "$OPKG_STATE"
+# opkg_ago SECONDS -> move the times in the state file back
+opkg_ago() {
+    awk -v s="$1" '$1 == "ok" || $1 == "try" { $2 -= s } { print }' "$OPKG_STATE" > "$OPKG_STATE.new" &&
+        mv "$OPKG_STATE.new" "$OPKG_STATE"
+}
+# opkg_updates -> how often the runs since the last reset called "opkg update"
+opkg_updates() { grep -c '^update$' "$FAKEOPKG_LOG" || true; }
 
 # Missing lists + OPKG_UPDATE=auto (default): the extension must run
 # "opkg update" itself (the fake creates the lists), then report green
@@ -1538,6 +1635,7 @@ expect "$out" '^status testhost\.opkg green ' \
     "fresh lists still report green"
 
 # Stale lists (mtime far in the past): update runs again
+rm -f "$OPKG_STATE"
 touch -t 202001010000 "$FAKEOPKG_LISTSDIR/base"
 : > "$FAKEOPKG_LOG"
 # shellcheck disable=SC2086
@@ -1546,6 +1644,132 @@ expect "$(cat "$FAKEOPKG_LOG")" '^update$' \
     "stale lists trigger opkg update"
 expect "$out" '^status testhost\.opkg green ' \
     "refreshed stale lists report green"
+
+# The list of a removed feed is never refreshed again: it must not
+# trigger "opkg update" in every run until the next reboot.
+mkdir -p "$TMP/opkgconf/opkg"
+echo 'lists_dir ext /var/opkg-lists' > "$TMP/opkgconf/opkg.conf"
+printf 'src/gz base https://feeds.example.org/base\n#src/gz gone https://feeds.example.org/gone\n' \
+    > "$TMP/opkgconf/opkg/distfeeds.conf"
+touch -t 202001010000 "$FAKEOPKG_LISTSDIR/gone" "$FAKEOPKG_LISTSDIR/gone.sig"
+: > "$FAKEOPKG_LOG"
+# shellcheck disable=SC2086
+out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" $TESTSH "$REPO/extensions/opkg/opkg.sh")
+expect_not "$(cat "$FAKEOPKG_LOG")" '^update$' \
+    "the old list of a removed feed does not trigger opkg update"
+# shellcheck disable=SC2086
+out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" OPKG_UPDATE=never $TESTSH "$REPO/extensions/opkg/opkg.sh")
+expect "$out" '^status testhost\.opkg green ' \
+    "nor does it warn with OPKG_UPDATE=never"
+# One stale list of a configured feed is enough, also its signature.
+for ol in base base.sig; do
+    rm -f "$OPKG_STATE"
+    touch "$FAKEOPKG_LISTSDIR/base" "$FAKEOPKG_LISTSDIR/base.sig"
+    touch -t 202001010000 "$FAKEOPKG_LISTSDIR/$ol"
+    : > "$FAKEOPKG_LOG"
+    # shellcheck disable=SC2086
+    out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" $TESTSH "$REPO/extensions/opkg/opkg.sh")
+    expect "$(cat "$FAKEOPKG_LOG")" '^update$' \
+        "a stale $ol of a configured feed triggers opkg update"
+done
+rm -f "$FAKEOPKG_LISTSDIR/base.sig"
+# Fresh lists for other feeds and a signature for the missing one
+# cannot make an incomplete package view look up to date. Check an
+# explicit opkg.conf.d layout too.
+mkdir -p "$TMP/opkgconf/custom"
+printf 'src/gz base https://feeds.example.org/base\nsrc/gz extra https://feeds.example.org/extra\n' \
+    > "$TMP/opkgconf/custom/distfeeds.conf"
+touch "$FAKEOPKG_LISTSDIR/extra.sig"
+rm -f "$OPKG_STATE"
+: > "$FAKEOPKG_LOG"
+# shellcheck disable=SC2086
+out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" OPKG_CONF_DIR="$TMP/opkgconf/custom" \
+    OPKG_MAXAGE=0 $TESTSH "$REPO/extensions/opkg/opkg.sh")
+expect "$(cat "$FAKEOPKG_LOG")" '^update$' "a missing configured feed triggers refresh even with age checks off"
+expect "$out" '^status testhost\.opkg yellow .* - no updates found, package lists incomplete$' \
+    "a refresh that leaves a feed missing cannot report green"
+expect "$out" '^    extra$' "the missing feed is named even when its signature exists"
+expect_not "$out" 'up to date|^updates :' "incomplete lists claim no up-to-date host and no graph value"
+: > "$FAKEOPKG_LOG"
+# shellcheck disable=SC2086
+out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" OPKG_CONF_DIR="$TMP/opkgconf/custom" \
+    OPKG_UPDATE=never $TESTSH "$REPO/extensions/opkg/opkg.sh")
+expect "$out" '^status testhost\.opkg yellow .*package lists incomplete' "external refresh mode still reports missing feeds"
+expect_not "$(cat "$FAKEOPKG_LOG")" '^update$' "external refresh mode leaves downloads to the scheduler"
+rm -f "$FAKEOPKG_LISTSDIR/extra.sig"
+
+# A feed that is gone for good (update fails, no list) must not hide a
+# security update of the others, nor load all lists every 4 minutes.
+rm -f "$OPKG_STATE"
+: > "$FAKEOPKG_LOG"
+ol_red=0
+for ol in 1 2 3 4; do
+    # shellcheck disable=SC2086
+    out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" OPKG_CONF_DIR="$TMP/opkgconf/custom" \
+        FAKEOPKG_UPDATE_RC=1 FAKEOPKG_UPGRADABLE="$TESTDIR/opkg/data/upgradable-critical.txt" \
+        $TESTSH "$REPO/extensions/opkg/opkg.sh")
+    if printf '%s\n' "$out" | grep -q '^status testhost\.opkg red .*(2 critical), package lists incomplete$'; then
+        ol_red=$((ol_red + 1))
+    fi
+    [ "$ol" -ne 3 ] || opkg_ago 301
+done
+expect "$ol_red" '^4$' "critical updates stay red while one feed has no list"
+expect "$(opkg_updates)" '^2$' "a failed update is repeated after 5 minutes, not in every run"
+expect "$out" '^&yellow opkg update failed \(2 time\(s\), last try 0 minute\(s\) ago, next one in 10 minute\(s\)\)' \
+    "the status says when the next try is due"
+opkg_ago 301
+# shellcheck disable=SC2086
+out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" OPKG_CONF_DIR="$TMP/opkgconf/custom" \
+    FAKEOPKG_UPDATE_RC=1 $TESTSH "$REPO/extensions/opkg/opkg.sh")
+expect "$(opkg_updates)" '^2$' "the wait doubles with every failure"
+expect "$out" 'last try 5 minute\(s\) ago, next one in 5 minute' "a run without a try shows the time left"
+expect "$out" '^    .*opkg_download: Failed to download' "and still shows why the last one failed"
+printf 'try %s 40\n' "$(($(date +%s) - 3601))" > "$OPKG_STATE"
+# shellcheck disable=SC2086
+out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" OPKG_CONF_DIR="$TMP/opkgconf/custom" \
+    FAKEOPKG_UPDATE_RC=1 $TESTSH "$REPO/extensions/opkg/opkg.sh")
+expect "$(opkg_updates)" '^3$' "the wait never exceeds OPKG_RETRY (60 minutes)"
+printf 'try %s 3\n' "$(($(date +%s) + 9999))" > "$OPKG_STATE"
+# shellcheck disable=SC2086
+out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" OPKG_CONF_DIR="$TMP/opkgconf/custom" \
+    FAKEOPKG_UPDATE_RC=1 $TESTSH "$REPO/extensions/opkg/opkg.sh")
+expect "$(opkg_updates)" '^4$' "a time in the future (clock set back) does not block the update"
+
+# GNU wget gives the lists the date they have on the server, so they look
+# months old right after "opkg update": one update a day all the same.
+touch "$FAKEOPKG_LISTSDIR/extra"
+rm -f "$OPKG_STATE"
+: > "$FAKEOPKG_LOG"
+touch -t 202001010000 "$FAKEOPKG_LISTSDIR/base" "$FAKEOPKG_LISTSDIR/extra"
+for ol in 1 2 3; do
+    # shellcheck disable=SC2086
+    out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" OPKG_CONF_DIR="$TMP/opkgconf/custom" \
+        FAKEOPKG_DATE=202001010000 $TESTSH "$REPO/extensions/opkg/opkg.sh")
+done
+expect "$(opkg_updates)" '^1$' "lists dated by the server are not refreshed in every run"
+expect "$out" '^status testhost\.opkg green ' "and do not count as stale after a successful update"
+opkg_ago 86401
+# shellcheck disable=SC2086
+out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" OPKG_CONF_DIR="$TMP/opkgconf/custom" \
+    FAKEOPKG_DATE=202001010000 $TESTSH "$REPO/extensions/opkg/opkg.sh")
+expect "$(opkg_updates)" '^2$' "they are refreshed again after OPKG_MAXAGE hours"
+rm -f "$FAKEOPKG_LISTSDIR/extra" "$OPKG_STATE"
+
+# An inventory with no matching list is incomplete even if old files
+# from previously configured feeds still exist.
+printf 'src/gz other https://feeds.example.org/other\n' > "$TMP/opkgconf/opkg/distfeeds.conf"
+: > "$FAKEOPKG_LOG"
+# shellcheck disable=SC2086
+out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" $TESTSH "$REPO/extensions/opkg/opkg.sh")
+expect "$(cat "$FAKEOPKG_LOG")" '^update$' \
+    "leftover lists cannot substitute for any configured feed"
+rm -rf "$TMP/opkgconf"
+rm -f "$FAKEOPKG_LISTSDIR/gone" "$FAKEOPKG_LISTSDIR/gone.sig"
+
+# A longer task interval needs a longer status lifetime.
+# shellcheck disable=SC2086
+out=$(OPKG_LIFETIME=420 $TESTSH "$REPO/extensions/opkg/opkg.sh")
+expect "$out" '^status\+420 testhost\.opkg green ' "OPKG_LIFETIME sets the status lifetime"
 
 # Upgradable packages, none critical -> yellow
 # shellcheck disable=SC2086
@@ -1584,6 +1808,7 @@ expect "$out" '^status testhost\.opkg red ' \
 
 # "opkg update" fails but old (stale) lists exist: warn, but still
 # evaluate the old lists
+rm -f "$OPKG_STATE"
 touch -t 202001010000 "$FAKEOPKG_LISTSDIR/base"
 # shellcheck disable=SC2086
 out=$(FAKEOPKG_UPDATE_RC=1 \
@@ -1595,6 +1820,15 @@ expect "$out" '&yellow opkg update failed' \
     "failed update note present"
 expect "$out" '&yellow luci-base ' \
     "old lists are still evaluated after a failed update"
+
+# A failed refresh can lose a list, so check the files again rather
+# than evaluating the inventory that was usable before the attempt.
+rm -f "$OPKG_STATE"
+: > "$FAKEOPKG_LOG"
+# shellcheck disable=SC2086
+out=$(FAKEOPKG_UPDATE_RC=1 FAKEOPKG_DROP_LIST=base $TESTSH "$REPO/extensions/opkg/opkg.sh")
+expect "$out" '^status testhost\.opkg yellow .*update status unknown' "a list lost during a failed refresh leaves update status unknown"
+expect_not "$(cat "$FAKEOPKG_LOG")" '^list-upgradable$' "lists lost during refresh are not evaluated"
 
 # "opkg update" fails and there are no lists at all: status unknown
 rm -rf "$FAKEOPKG_LISTSDIR"
@@ -1620,6 +1854,7 @@ expect_not "$(cat "$FAKEOPKG_LOG")" '^update$' \
     "OPKG_UPDATE=never never calls opkg update"
 
 # OPKG_UPDATE=never + stale lists: warn about the age, evaluate anyway
+rm -f "$OPKG_STATE"
 mkdir -p "$FAKEOPKG_LISTSDIR"
 touch -t 202001010000 "$FAKEOPKG_LISTSDIR/base"
 # shellcheck disable=SC2086
@@ -1666,7 +1901,8 @@ expect "$out" '^status testhost\.opkg clear ' \
     "missing opkg reports clear, not red"
 expect "$out" 'opkg not found' "missing opkg hint present"
 
-unset OPKG_CFG FAKEOPKG_LOG
+rm -f "$OPKG_STATE"
+unset OPKG_CFG FAKEOPKG_LOG OPKG_STATE
 
 # ----------------------------------------------------------------------
 echo "--- dnf ---"
@@ -4444,6 +4680,36 @@ expect "$captured" '^wall_fake : ' \
 expect_not "$captured" '^bytes_fake : ' \
     "XYMONEXT_COUNT_BYTES=no reports no traffic"
 
+# A state file this user cannot read (left by a manual run as root) must
+# not empty the table. root reads everything, so a dangling link stands
+# in for it there: awk cannot open that either.
+xe_state=$(find "$XYMONTMP" -name fake -type f | head -n 1)
+xe_state=${xe_state%/*}
+printf '%s 1 0.10 0.10 1 100\n' "$(date +%s)" > "$xe_state/zfailed"
+printf '%s 0 0.10 0.10 1 100\n' "$(date +%s)" > "$xe_state/aroot"
+chmod 000 "$xe_state/aroot"
+if [ -r "$xe_state/aroot" ]; then
+    rm -f "$xe_state/aroot"
+    ln -s /nonexistent/file "$xe_state/aroot"
+else
+    xe_note=yes
+fi
+: > "$XE_CAPTURE"
+# shellcheck disable=SC2086
+$TESTSH "$XEDIR/ext/xymonext.sh" fake
+captured=$(cat "$XE_CAPTURE")
+expect "$captured" '^status testhost\.xymonext yellow ' \
+    "an unreadable state file does not hide a failed extension"
+expect "$captured" '^&yellow zfailed .* exit 1$' \
+    "the table is complete next to an unreadable state file"
+if [ "${xe_note:-no}" = yes ]; then
+    expect "$captured" '^&clear Not readable, left out: aroot \(in ' \
+        "the unreadable state file is named"
+else
+    echo "skip: naming the unreadable state file (running as root)"
+fi
+rm -f "$xe_state/aroot" "$xe_state/zfailed"
+
 : > "$XE_CAPTURE"
 # shellcheck disable=SC2086
 XYMONEXT_COLUMN=extcost $TESTSH "$XEDIR/ext/xymonext.sh" fake
@@ -5069,6 +5335,17 @@ while read -r rel; do
         FAIL=1
     fi
 done < "$TMP/server-files"
+
+# libucl, which pkg(8) parses the manifest with, allows neither a line
+# break nor a plain quote inside "...": long texts are here-documents.
+if awk '/<<EOD$/ { doc = 1; next } /^EOD$/ { doc = 0; next }
+        !doc && gsub(/"/, "") % 2 { bad = 1 } END { exit (bad || doc) }' \
+    "$REPO/packaging/freebsd/MANIFEST.in"; then
+    echo "ok:   no quoted string of the FreeBSD manifest spans lines"
+else
+    echo "FAIL: packaging/freebsd/MANIFEST.in: unbalanced quotes or an open here-document"
+    FAIL=1
+fi
 
 # stage.sh <-> pkg-plist, both directions.
 (cd "$PKGSTAGE$DOCROOT" && find . -type f) | sed 's|^\./||' | sort > "$TMP/staged-docs"

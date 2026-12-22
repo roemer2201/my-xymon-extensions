@@ -416,6 +416,23 @@ printf '#!/bin/sh\necho FreeBSD\n' > "$tmp/bin/uname"
 chmod 755 "$tmp/bin/uname"
 run PATH="$tmp/bin:$PATH"
 has '^status nfstest\.nfsclient clear .* - NFS client statistics \(/proc/self/mountstats\) are Linux only$' "other platforms report clear"
+# Stock OpenWrt has no stat(1): the state directory of the first run must
+# be accepted by the next one, and still be refused when it is not private.
+mkdir -p "$tmp/nostat"
+printf '#!/bin/sh\nexit 127\n' > "$tmp/nostat/stat"
+chmod 755 "$tmp/nostat/stat"
+rm -rf "$XYMONTMP/nfsclient-nfstest"
+run PATH="$tmp/nostat:$PATH"
+run PATH="$tmp/nostat:$PATH"
+has '^status nfstest\.nfsclient green ' "the state directory is usable without stat"
+chmod 755 "$XYMONTMP/nfsclient-nfstest"
+run
+has '^status nfstest\.nfsclient yellow .* - Cannot use the private counter state directory$' "a state directory open to others is refused"
+rm -rf "$XYMONTMP/nfsclient-nfstest"
+ln -s "$tmp" "$XYMONTMP/nfsclient-nfstest"
+run
+has '^status nfstest\.nfsclient yellow .* - Cannot use the private counter state directory$' "a link as state directory is refused"
+rm -f "$XYMONTMP/nfsclient-nfstest"
 run NFSCLIENT_CFG="$tmp/missing.cfg"
 has '^status nfstest\.nfsclient yellow .* - Cannot read the NFS client monitoring configuration$' "a missing config file named on purpose is yellow"
 

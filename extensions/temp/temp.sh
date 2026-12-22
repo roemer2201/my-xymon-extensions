@@ -20,7 +20,7 @@
 # Configuration: environment variables and/or $XYMONHOME/etc/my-xymon-extensions/temp.cfg
 # (see the shipped temp.cfg; the config file wins over the environment).
 
-# Version: 1.0.1 (2026-10-18)
+# Version: 1.0.2 (2026-12-22)
 
 set -u
 
@@ -151,8 +151,9 @@ NCV="$WORKDIR/ncv"
 # HTML comments, so they stay invisible on the Xymon web page.
 printf '<!-- ncv_skipstart -->\n' > "$STATUS"
 
-OVERALL=green
+OVERALL=clear
 NSENSORS=0
+NVALID=0
 SEEN=" "
 
 # add_sensor <name> <value-in-millidegrees-celsius>
@@ -181,12 +182,12 @@ add_sensor() {
         # never reaches the RRD. The note printed here is inside the
         # ncv_skipstart/ncv_skipend block, so the value quoted in it
         # is not picked up by the server's NCV parser either.
-        OVERALL=$(worst "$OVERALL" clear)
         printf '&clear %s = %s C (ignored: outside plausible range %s..%s C, sensor reading invalid or stuck)\n' \
             "$a_name" "$a_c" "$TEMP_PLAUSIBLE_MIN" "$TEMP_PLAUSIBLE_MAX" >> "$STATUS"
         return
     fi
 
+    NVALID=$((NVALID + 1))
     a_color=$(color_hi "$a_c" "$TEMP_WARN" "$TEMP_CRIT")
     OVERALL=$(worst "$OVERALL" "$a_color")
     printf '&%s %s = %s C\n' "$a_color" "$a_name" "$a_c" >> "$STATUS"
@@ -210,8 +211,9 @@ for hw in "$TEMP_HWMON_DIR"/hwmon*; do
     done
 done
 
-# Fallback: thermal zones (some SoCs expose no hwmon device)
-if [ "$NSENSORS" -eq 0 ]; then
+# Fallback: thermal zones (some SoCs expose no hwmon device, and on some
+# the only hwmon sensor is a wifi radio that delivers garbage)
+if [ "$NVALID" -eq 0 ]; then
     for tz in "$TEMP_THERMAL_DIR"/thermal_zone*; do
         [ -r "$tz/temp" ] || continue
         ztype=$(cat "$tz/type" 2>/dev/null)
@@ -236,6 +238,7 @@ fi
 
 {
     cat "$STATUS"
+    [ "$NVALID" -gt 0 ] || printf 'No sensor delivered a plausible value - the temperature of this host is unknown.\n'
     printf '\nChecked %s sensor(s). Thresholds per sensor: yellow >= %s C, red >= %s C\n' \
         "$NSENSORS" "$TEMP_WARN" "$TEMP_CRIT"
     printf '<!-- ncv_skipend -->\n'

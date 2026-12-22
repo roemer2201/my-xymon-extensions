@@ -17,7 +17,7 @@
 # NCV - keep an explicit U: a failed poll becomes a graph gap, never a
 # zero. Only read-only TR-064 actions are ever sent.
 #
-# Version: 1.2.1  (2026-10-22)
+# Version: 1.2.3  (2026-12-22)
 #
 # Program flow:
 # 1. Resolve settings (defaults < config < environment < CLI), validate
@@ -37,7 +37,7 @@
 # Usage: fritzbox.sh --config FILE [--host NAME] [--dry-run] [--help]
 set -u
 CONFIG_NAME=fritzbox.cfg
-SCRIPT_VERSION=1.2.1
+SCRIPT_VERSION=1.2.3
 
 usage() {
     cat <<'EOF'
@@ -366,7 +366,7 @@ fi
 # when the device never replies. Expired requests are never started.
 request_time_available() {
     rt_now=$(date +%s) || fail 'Cannot read the current time'
-    [ "$((rt_now + FRITZBOX_MAX_TIME))" -le "${poll_deadline}" ]
+    [ "$((rt_now + FRITZBOX_MAX_TIME + ${1:-0}))" -le "${poll_deadline}" ]
 }
 
 # ----------------------------------------------------------------------
@@ -642,16 +642,21 @@ fetch() {
 # box reset the connection): true, after the pause, when attempt TRY+1
 # may follow - retries left and the run budget holds the pause and one
 # more request. HTTP and UPnP errors are answers and never retried.
+# A device that is off costs all its retries (about 50 s with the
+# defaults), so every box still waiting keeps 15 s of the budget, in sum
+# at most half of it: some dead boxes must not leave the others unpolled.
 retry_wait() {
     [ "${1}" -le "${FRITZBOX_RETRIES}" ] || return 1
     rw_now=$(date +%s) || return 1
-    [ "$((rw_now + FRITZBOX_RETRY_DELAY + FRITZBOX_MAX_TIME))" -le "${poll_deadline}" ] || return 1
+    rw_keep=$((hosts_left * 15))
+    [ "${rw_keep}" -le "$((FRITZBOX_RUN_BUDGET / 2))" ] || rw_keep=$((FRITZBOX_RUN_BUDGET / 2))
+    [ "$((rw_now + FRITZBOX_RETRY_DELAY + FRITZBOX_MAX_TIME))" -le "$((poll_deadline - rw_keep))" ] || return 1
     log info "${host}: ${2}: ${CURLERR:-transport error} - retry ${1} of ${FRITZBOX_RETRIES} in ${FRITZBOX_RETRY_DELAY} s"
     if [ "${FRITZBOX_RETRY_DELAY}" -ne 0 ]; then
         sleep "${FRITZBOX_RETRY_DELAY}" || return 1
     fi
-    # Logging and a late wake-up may consume the slot reserved above.
-    request_time_available
+    # Recheck the reservation for the other hosts after logging and sleep.
+    request_time_available "${rw_keep}"
 }
 
 # retry_note LABEL TRIES ERROR - a request that succeeded only after
@@ -776,6 +781,7 @@ parse_desc() {
 load_igd() {
     [ "${igd_loaded}" = 0 ] || return 0
     igd_loaded=1
+    igd_problem=''
     : >"${hw}/igd"
     [ "${host_abort}" = 0 ] || return 0
     fetch /igddesc.xml
@@ -783,7 +789,10 @@ load_igd() {
         0) parse_desc "${hw}/resp" >"${hw}/igd" ;;
         1) host_abort=1 ;;
         5) host_abort=5 ;;
-        *) log debug "${host}: /igddesc.xml not available (HTTP ${HTTPCODE:-none})" ;;
+        *)
+            log debug "${host}: /igddesc.xml not available (HTTP ${HTTPCODE:-none})"
+            # 5xx: the box failed to answer; whether UPnP is on is unknown.
+            case "${HTTPCODE}" in 5??) igd_problem="UPnP description /igddesc.xml failed (HTTP ${HTTPCODE})" ;; esac ;;
     esac
 }
 
@@ -1143,7 +1152,10 @@ mod_wan() {
     fi
     if [ -z "${w_src}" ]; then
         if [ "${host_abort}" = 0 ]; then
-            if [ "${FRITZBOX_WAN_MODE}" = igd ] && ! has_igd "${w_isvc}"; then
+            if [ -n "${igd_problem}" ] && { [ "${FRITZBOX_WAN_MODE}" = igd ] || ! has_service "${w_tsvc}"; }; then
+                note yellow "${igd_problem}"
+                summary='UPnP error'; partial=1
+            elif [ "${FRITZBOX_WAN_MODE}" = igd ] && ! has_igd "${w_isvc}"; then
                 col_clear 'UPnP status info disabled' "UPnP status information is not available - enable 'Transmit status information over UPnP' under Home Network > Network > Network Settings, or use FRITZBOX_WAN_MODE=auto"
             elif ! has_service "${w_tsvc}" && ! has_igd "${w_isvc}"; then
                 col_clear 'no WAN service' 'no WANCommonInterfaceConfig service in the TR-064 or IGD description'
@@ -1414,30 +1426,50 @@ mod_sys() {
 # log_entries FILE - the NewDeviceLog text of a response as lines
 # "KEY|dd.mm.yy hh:mm:ss|message", newest first as the box sends them.
 # KEY (yymmddhhmmss) sorts chronologically. Entries are found by their
-# time stamps, so line breaks or blanks between them do not matter.
+# time stamps, so line breaks or blanks between them do not matter. The
+# exception is a stamp right before "]": the box merges repetitions into
+# one entry, "... [2 Meldungen seit 01.02.23 06:50:48]", and that stamp
+# belongs to the text. A box without the time (no clock before the first
+# NTP answer) writes 01.01.70; such an entry gets the key 000000000000.
 log_entries() {
     awk '
         { buf = buf " " $0 }
         END {
             b = index(buf, "<NewDeviceLog>"); e = index(buf, "</NewDeviceLog>")
-            if (!b || e <= b) exit
+            if (!b || e <= b) exit (buf ~ /<NewDeviceLog[[:space:]]*\/>/ ? 0 : 1)
             s = substr(buf, b + 14, e - b - 14)
             gsub(/[\r\t]/, " ", s)
             re = "[0-9][0-9]\\.[0-9][0-9]\\.[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9]"
             n = 0
             while (match(s, re)) {
+                if (substr(s, RSTART + RLENGTH, 1) == "]") {
+                    if (n) msg[n] = msg[n] substr(s, 1, RSTART + RLENGTH - 1)
+                    s = substr(s, RSTART + RLENGTH)
+                    continue
+                }
                 if (n) msg[n] = msg[n] substr(s, 1, RSTART - 1)
                 n++; ts[n] = substr(s, RSTART, RLENGTH); msg[n] = ""
                 s = substr(s, RSTART + RLENGTH)
             }
             if (n) msg[n] = msg[n] s
+            else if (s ~ /[^[:space:]]/) exit 1
             for (i = 1; i <= n; i++) {
                 t = msg[i]; gsub(/  +/, " ", t); sub(/^ /, "", t); sub(/ $/, "", t)
                 k = substr(ts[i], 7, 2) substr(ts[i], 4, 2) substr(ts[i], 1, 2) \
                     substr(ts[i], 10, 2) substr(ts[i], 13, 2) substr(ts[i], 16, 2)
+                if (substr(k, 1, 2) == "70") k = "000000000000"
                 print k "|" ts[i] "|" t
             }
         }' "${1}"
+}
+
+# Fingerprint each full stamp and message before comparing observations.
+# Persistent state needs equality and the number of copies, no raw text.
+log_fingerprints() {
+    while IFS= read -r lf_entry; do
+        lf_digest=$(printf '%s\n' "${lf_entry}" | sha256sum) || return 1
+        printf '%s\n' "${lf_digest%% *}"
+    done
 }
 
 mod_log() {
@@ -1447,7 +1479,13 @@ mod_log() {
         [ "${host_abort}" != 0 ] || summary='TR-064 error'
         col_end; return
     fi
-    log_entries "${hw}/resp" >"${cdir}/entries" || fail 'Cannot parse the event log'
+    if ! log_entries "${hw}/resp" >"${cdir}/entries"; then
+        note yellow 'Cannot parse the event log response'
+        summary='invalid event log response'; partial=1
+        col_end; return
+    fi
+    sed 's/^[^|]*|//' "${cdir}/entries" >"${cdir}/entry-text" || fail 'Cannot prepare log fingerprints'
+    log_fingerprints <"${cdir}/entry-text" >"${cdir}/fingerprints" || fail 'Cannot fingerprint the event log'
 
     # Rules: "category color ERE", first match wins. Bad lines are
     # skipped with a warning that names the line number.
@@ -1474,35 +1512,58 @@ mod_log() {
         note yellow "rules file ${FRITZBOX_LOG_RULES} is not readable - every entry counts as unmatched"
     fi
 
-    # New entries: newer than the newest key seen last time, or at that
-    # key beyond the number of entries already seen there. The first
-    # poll (no state) is the baseline: nothing is new.
+    # New entries: those that were not in the log at the last poll. Their
+    # time stamps cannot tell: the clock goes back at the end of daylight
+    # saving time, and entries written before the box knows the time carry
+    # 01.01.70. Persist only fingerprints, including duplicates:
+    #   eventlog 1            a valid poll was recorded, possibly empty
+    #   last KEY COUNT        newest dated key seen and its count
+    #   fingerprint SHA256    one line per entry of the last poll
+    #   hold ...              see hold_add
+    # A legacy state with only "last" is compared by time once.
     l_state=$(state_file log)
-    l_lastkey='' l_lastcount=''
+    : >"${cdir}/seen"
+    l_last='' l_initialized=0
     if [ -r "${l_state}" ]; then
-        read -r l_kw l_lastkey l_lastcount <"${l_state}" || :
-        [ "${l_kw:-}" = last ] || l_lastkey=''
+        awk '/^fingerprint / { print $2 }' "${l_state}" >"${cdir}/seen" || fail 'Cannot read the event log state'
+        # Accept the previous plain-text snapshots once, then drop them.
+        awk '/^seen / { print substr($0, 6) }' "${l_state}" >"${cdir}/old-text" || fail 'Cannot read the event log state'
+        log_fingerprints <"${cdir}/old-text" >>"${cdir}/seen" || fail 'Cannot fingerprint the old event log'
+        if grep -qx 'eventlog 1' "${l_state}" || [ -s "${cdir}/seen" ]; then l_initialized=1; fi
+        l_last=$(awk '$1 == "last" && NF == 3 && $2 $3 ~ /^[0-9]+$/ { print $2, $3; exit }' "${l_state}")
     fi
-    l_newest=$(awk -F'|' 'NR == 1 { print $1 }' "${cdir}/entries")
+    l_lastkey=${l_last% *} l_lastcount=${l_last#* }
+    l_newest=$(awk -F'|' '$1 + 0 > 0 { print $1; exit }' "${cdir}/entries")
+    # Keep the older-log reset heuristic for a disjoint dated snapshot.
+    l_common=$(awk 'FILENAME == seenfile { seen[$0] = 1; next }
+        $0 in seen { print 1; exit }' \
+        seenfile="${cdir}/seen" "${cdir}/seen" "${cdir}/fingerprints")
     l_mode=normal
-    if [ -z "${l_lastkey}" ]; then
+    if [ "${l_initialized}" = 0 ] && [ -z "${l_lastkey}" ]; then
         l_mode=baseline
-    elif [ -n "${l_newest}" ] && [ "${l_newest}" -lt "${l_lastkey}" ]; then
+    elif [ -z "${l_common}" ] && [ -n "${l_lastkey}" ] && [ -n "${l_newest}" ] && [ "${l_newest}" -lt "${l_lastkey}" ]; then
         l_mode=reset
     fi
-    awk -F'|' -v rules="${cdir}/rules" -v last="${l_lastkey:-0}" -v cnt="${l_lastcount:-0}" \
-        -v mode="${l_mode}" -v unc="${FRITZBOX_LOG_UNMATCHED_COLOR}" '
+    awk -F'|' -v rules="${cdir}/rules" -v seenfile="${cdir}/seen" -v last="${l_lastkey:-0}" \
+        -v ids="${cdir}/fingerprints" -v initialized="${l_initialized}" \
+        -v cnt="${l_lastcount:-0}" -v mode="${l_mode}" -v unc="${FRITZBOX_LOG_UNMATCHED_COLOR}" '
         BEGIN {
             while ((getline line < rules) > 0) {
                 n++; rc[n] = line; sub(/ .*/, "", rc[n])
                 rest = substr(line, length(rc[n]) + 2)
                 rk[n] = rest; sub(/ .*/, "", rk[n]); rr[n] = substr(rest, length(rk[n]) + 2)
             }
+            while ((getline line < seenfile) > 0) seen[line]++
         }
         {
+            if ((getline id < ids) != 1) exit 1
             if ($1 == last) atlast++
             new = 0
-            if (mode == "normal") new = ($1 > last) || ($1 == last && atlast > cnt)
+            if (mode == "normal") {
+                # Equal entries of one second are told apart by number.
+                if (initialized) { new = !(seen[id] > 0); if (!new) seen[id]-- }
+                else new = ($1 > last) || ($1 == last && atlast > cnt)
+            }
             # A message may contain "|": everything after the stamp is it.
             m = $0; sub(/^[^|]*\|[^|]*\|/, "", m)
             c = "unmatched"; k = unc
@@ -1522,9 +1583,15 @@ mod_log() {
     awk '{ l[NR] = $0 } END { for (i = NR; i > 0 && i > NR - 50; i--) print l[i] }' "${cdir}/holds" >"${cdir}/holds.keep"
     holds_note "$(cat "${cdir}/holds.keep")"
     {
+        if [ "${l_initialized}" = 1 ] || [ -s "${cdir}/fingerprints" ] || [ -z "${l_lastkey}" ]; then
+            printf 'eventlog 1\n'
+        fi
         if [ -n "${l_newest}" ]; then printf 'last %s %s\n' "${l_newest}" "${l_count}"
         elif [ -n "${l_lastkey}" ]; then printf 'last %s %s\n' "${l_lastkey}" "${l_lastcount:-0}"
         fi
+        # An empty answer is no proof of an empty log: keep the old list.
+        if [ -s "${cdir}/fingerprints" ]; then sed 's/^/fingerprint /' "${cdir}/fingerprints"
+        else sed 's/^/fingerprint /' "${cdir}/seen"; fi
         cat "${cdir}/holds.keep"
     } | save_state log
 
@@ -1540,7 +1607,7 @@ mod_log() {
     case "${l_mode}" in
         baseline) plain "baseline: ${l_total} existing entries, new ones are reported from the next poll"
                   summary="baseline of ${l_total} entries" ;;
-        reset)    plain 'the event log was reset (newest entry older than the last one seen) - new baseline'
+        reset)    plain 'the event log was replaced (no known entry, all older than the last one seen) - new baseline'
                   summary="new baseline of ${l_total} entries" ;;
         *)        summary="${l_new} new entr$([ "${l_new}" = 1 ] && printf y || printf ies)" ;;
     esac
@@ -1624,6 +1691,9 @@ mod_fw() {
         else
             fail_call "$?" "${f_s}" GetAddonInfos
         fi
+    elif [ "${host_abort}" = 0 ] && [ -n "${igd_problem}" ]; then
+        # Without this the missing upnp_portmapping counts as a change.
+        note yellow "${igd_problem} - exposure settings incomplete"; partial=1
     fi
     f_s=urn:dslforum-org:service:X_AVM-DE_RemoteAccess:1
     if [ "${host_abort}" = 0 ] && has_service "${f_s}"; then
@@ -2061,7 +2131,7 @@ poll_host() {
     rm -rf "${hw}"
     mkdir "${hw}" || fail 'Cannot create the per-host work directory'
     : >"${hw}/columns"; : >"${hw}/services"; : >"${hw}/igd"; : >"${hw}/retries"
-    host_abort=0 igd_loaded=0 wc_done=0 col_open=0
+    host_abort=0 igd_loaded=0 igd_problem='' wc_done=0 col_open=0
     now=$(now_s)
     case "${ip}" in ''|0.0.0.0) target=${host} ;; *) target=${ip} ;; esac
     base_url="http://${target}:${FRITZBOX_PORT}"
@@ -2150,9 +2220,11 @@ poll_host() {
     fi
 }
 
-# Hosts one after another (few boxes; a dead one costs at most the
-# connect timeout). fd 3 keeps the list away from curl's stdin.
+# Hosts one after another (few boxes; what a dead one may cost: see
+# retry_wait). fd 3 keeps the list away from curl's stdin.
+hosts_left=$(awk 'END { print NR }' "${work}/targets")
 while read -r t_host t_ip <&3; do
+    hosts_left=$((hosts_left - 1))
     poll_host "${t_host}" "${t_ip:-}"
 done 3<"${work}/targets"
 [ "${sent_all}" = 1 ] || exit 1

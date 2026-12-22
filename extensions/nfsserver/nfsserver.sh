@@ -5,7 +5,7 @@
 # On kernels with 32-bit byte counters (before 5.12) the byte rates come
 # from the totals of nfsserver-sampler.sh, if that task runs.
 # Usage: nfsserver.sh [--help]
-# Version: 1.2.1 (2026-11-29)
+# Version: 1.2.2 (2026-12-22)
 set -u
 export LC_ALL=C
 
@@ -95,9 +95,10 @@ fi
 case "$machine" in ''|*[!a-zA-Z0-9._,-]*) status yellow 'Invalid machine name'; exit "$?" ;; esac
 state="${XYMONTMP:-${TMPDIR:-/tmp}}/nfsserver-$machine"
 umask 077
+# find instead of stat: the BusyBox of OpenWrt is built without stat.
 if ! mkdir -m 700 "$state" 2>/dev/null; then
     if [ -L "$state" ] || [ ! -d "$state" ] ||
-       [ "$(stat -c '%u:%a' "$state")" != "$(id -u):700" ]; then
+       [ -z "$(find "$state" -prune -type d -user "$(id -u)" -perm 700 -print)" ]; then
         status yellow 'Cannot use private counter state directory'
         exit "$?"
     fi

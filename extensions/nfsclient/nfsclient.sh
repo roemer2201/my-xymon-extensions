@@ -29,7 +29,7 @@
 # over the environment); see the shipped nfsclient.cfg.
 #
 # Usage: nfsclient.sh [--help]
-# Version: 1.0.4 (2026-12-19)
+# Version: 1.0.5 (2026-12-22)
 set -u
 LC_ALL=C
 export LC_ALL
@@ -126,9 +126,10 @@ done
 # directory (a manual run in /tmp) must not supply them.
 state="${XYMONTMP:-${TMPDIR:-/tmp}}/nfsclient-$machine"
 umask 077
+# find instead of stat: the BusyBox of OpenWrt is built without stat.
 if ! mkdir -m 700 "$state" 2>/dev/null; then
     if [ -L "$state" ] || [ ! -d "$state" ] ||
-       [ "$(stat -c '%u:%a' "$state")" != "$(id -u):700" ]; then
+       [ -z "$(find "$state" -prune -type d -user "$(id -u)" -perm 700 -print)" ]; then
         status yellow 'Cannot use the private counter state directory'
         exit "$?"
     fi
