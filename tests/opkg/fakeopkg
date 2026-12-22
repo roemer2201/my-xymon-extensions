@@ -8,6 +8,7 @@
 #                        creates it and touches a "base" list file
 #   FAKEOPKG_UPDATE_RC   exit code of "update" (default 0); non-zero
 #                        prints realistic download-failure noise
+#   FAKEOPKG_DROP_LIST   list file lost during a failed update
 #   FAKEOPKG_UPGRADABLE  file printed by "list-upgradable" (unset or
 #                        empty: no upgradable packages)
 #   FAKEOPKG_LIST_RC     exit code of "list-upgradable" (default 0)
@@ -26,6 +27,9 @@ case "${1:-}" in
             touch "$FAKEOPKG_LISTSDIR/base"
             echo "Updated list of available packages in $FAKEOPKG_LISTSDIR/base"
         else
+            if [ -n "${FAKEOPKG_DROP_LIST:-}" ]; then
+                rm -f "${FAKEOPKG_LISTSDIR}/${FAKEOPKG_DROP_LIST}"
+            fi
             echo "*** Failed to download the package list from https://feeds.example.org/base/Packages.gz" >&2
             echo "Collected errors:" >&2
             echo " * opkg_download: Failed to download https://feeds.example.org/base/Packages.gz, wget returned 4." >&2

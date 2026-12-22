@@ -205,8 +205,9 @@ and restarts nothing.
    further network requests after three minutes and reserves time to
    send status messages for the remaining hosts. A failed request is
    only retried if that leaves 15 seconds of the budget to each device
-   still waiting (in sum at most half of it), so that some devices that
-   are switched off do not keep the others from being polled. Keep the
+   still waiting (in sum at most half of it). The reserve is checked
+   again after the retry delay so a late wakeup cannot take that time
+   away from the remaining devices. Keep the
    budget below the task's MAXTIME when changing either setting. Flock
    prevents overlapping runs. Errors go to `$XYMONSERVERLOGS/fritz-wifi.log` and
    syslog (tag `fritz-wifi`). Make sure the server's tasks.cfg reads

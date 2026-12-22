@@ -96,11 +96,10 @@ every attempt fails is the box unreachable: that column and the ones
 polled after it turn red, and the poll of this box ends. Answers of the
 box (a refused login, a UPnP error) are never retried. A retry starts
 only when the pause and one more request still fit in the run budget.
-The budget is checked again after the pause, in case the process wakes
-late. With several boxes, a retry also leaves 15 seconds of the budget
-to each box still waiting (in sum at most half of the budget), so that
-some boxes that are switched off do not keep the others from being
-polled. The success note is emitted only for an HTTP 200 response, never
+With several boxes, a retry also leaves 15 seconds of the budget
+to each box still waiting (in sum at most half of the budget).
+Both limits are checked again after the pause, in case the process
+wakes late. The success note is emitted only for an HTTP 200 response, never
 for a refused login or another HTTP/SOAP error. Retry counts, delays and
 jitter settings are decimal, including values with leading zeroes.
 Several failing requests in one poll can therefore leave the last
@@ -195,10 +194,12 @@ to merged repetitions, starts no entry. An entry is new when it was not
 in the log at the last poll. The time stamps are not compared: entries
 written before the box has got the time are dated 01.01.70
 ([AVM](https://fritz.com/en/apps/knowledge-base/FRITZ-Box-7490/189_FRITZ-Box-reports-FRITZ-Box-does-not-have-an-internal-clock)),
-and the clock goes back at the end of daylight saving time. The state
-file therefore holds the log of the last poll (mode 0600, unmasked). A
-log that has no entry in common with it and is older as a whole was
-replaced and becomes a new baseline.
+and the clock goes back at the end of daylight saving time. The private
+state file holds entry fingerprints and the newest timestamp to compare
+polls. An empty first log is a valid baseline, so the first entry after
+it is reported. A
+missing or malformed log does not replace the baseline. A log with
+no entries in common that is older as a whole becomes a new baseline.
 Each new entry is matched against
 `/etc/xymon/my-xymon-extensions-server/fritzbox-log.rules`
 (`category color pattern`, first match wins; see the comments in the

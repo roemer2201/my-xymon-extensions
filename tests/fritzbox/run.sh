@@ -399,6 +399,17 @@ PATH="${clock_path}:${PATH}" FRITZ_TEST_CLOCK_FILE=${TMP}/clock \
     --set FRITZBOX_HOSTSCFG="${TMP}/deadhosts" --set FRITZBOX_PASSFILE="${TMP}/deadpass"
 ok test "$(grep -c '^status+15 dead[1-4],lan\.fritzsys red .* - System: unreachable$' "${FB_MESSAGES}")" -eq 4
 ok status fritzsys green 'FRITZ!Box 7510 \(UI\), FRITZ!OS 8\.26, up 61d 20h 39m'
+# A late log call can still leave time inside the overall deadline
+# while exhausting the slot reserved for later hosts.
+printf '1000\n' >"${TMP}/clock"
+{ head -n 1 "${TMP}/deadhosts"; cat "${HERE}/hosts"; } >"${TMP}/latehosts"
+PATH="${clock_path}:${PATH}" FRITZ_TEST_CLOCK_FILE=${TMP}/clock \
+    FRITZ_TEST_REAL_DATE=${clock_date} FRITZ_TEST_LOG_DELAY=6 FRITZ_TEST_SYSLOG=${FB_SYSLOG} \
+    FB_DOWN='198.51.100.1' run --set FRITZBOX_MODULES=sys --set FRITZBOX_RUN_BUDGET=20 \
+    --set FRITZBOX_MAX_TIME=5 --set FRITZBOX_RETRY_DELAY=0 \
+    --set FRITZBOX_HOSTSCFG="${TMP}/latehosts" --set FRITZBOX_PASSFILE="${TMP}/deadpass"
+ok test "$(grep -c 'http://198\.51\.100\.1:[^ ]*/tr64desc.xml' "${FB_LOG}/argv")" -eq 1
+ok status fritzsys green 'FRITZ!Box 7510 \(UI\), FRITZ!OS 8\.26, up 61d 20h 39m'
 # Decimal settings with leading zeroes must not enter shell octal
 # arithmetic. The synthetic sleep keeps jitter and retry tests instant.
 printf '1000\n' >"${TMP}/clock"
@@ -682,6 +693,21 @@ write_log() {
     } >"${OVER}/deviceinfo__GetDeviceLog.xml"
 }
 l_old='17.10.26 05:07:31 Internetverbindung wurde getrennt.'
+# An empty first poll is a baseline. A broken response in between
+# must not erase it or silently count as another empty log.
+rm -f "${STATE}/fritz.box.log"
+write_log ''
+run --set FRITZBOX_MODULES=log
+ok status fritzlog green 'event log empty'
+printf '<s:Envelope><s:Body><u:GetDeviceLogResponse/></s:Body></s:Envelope>\n' \
+    >"${OVER}/deviceinfo__GetDeviceLog.xml"
+run --set FRITZBOX_MODULES=log
+ok status fritzlog yellow 'invalid event log response'
+write_log '17.10.26 00:17:21 First event after empty log.'
+run --set FRITZBOX_MODULES=log
+ok status fritzlog yellow '1 new entry'
+ok rrd fritzlog unmatched 1
+
 # Entries from before the first NTP answer are dated 01.01.70 and stay in
 # the log: reported by the next poll, not by every one after it.
 rm -f "${STATE}/fritz.box.log"
@@ -756,6 +782,9 @@ ok has '^  &yellow 18\.10\.26 00:11:00 \[unmatched\] \(new\) y{290} x\.x\.x\.x$'
 ok has '^&yellow 18\.10\.26 00:12:00 \[unmatched\] x{270} \(60 min left\)$'
 ok has '^&yellow 18\.10\.26 00:11:00 \[unmatched\] y{270} \(60 min left\)$'
 ok lacks '203\.0\.113'
+ok not grep -q '203\.0\.113\.250' "${STATE}/fritz.box.log"
+NOW=$((N0 + 240)) run --set FRITZBOX_MODULES=log --set FRITZBOX_MASK=1
+ok status fritzlog yellow '0 new entries'
 reset_over
 
 # --- failed DSL statistics must not become a zero counter baseline ---------

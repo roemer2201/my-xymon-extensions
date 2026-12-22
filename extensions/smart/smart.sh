@@ -22,7 +22,7 @@
 # Runs unmodified on Ubuntu, Rocky Linux (EL) and FreeBSD.
 # Configuration: $XYMONHOME/etc/my-xymon-extensions/smart.cfg (see the shipped smart.cfg).
 
-# Version: 1.1.2 (2026-12-22)
+# Version: 1.1.3 (2026-12-22)
 
 set -u
 
@@ -566,7 +566,7 @@ fi
 if [ -n "$MMCLIST" ] && [ -n "$EXCLUDE" ]; then
     mkeep=""
     for d in $MMCLIST; do
-        printf '%s\n' "$d" | grep -Eq "$EXCLUDE" && continue
+        printf '%s\n' "$d" | grep -Eq -e "$EXCLUDE" && continue
         mkeep="$mkeep $d"
     done
     MMCLIST=${mkeep# }
@@ -628,9 +628,9 @@ elif [ -z "$DEVLIST" ]; then
     # Take only the device path from "smartctl --scan" and let smartctl
     # autodetect the type; exotic setups (RAID controllers, USB bridges)
     # are declared explicitly with device() in smart.cfg. smartrun merges
-    # stderr, so take only lines that start with a device path: the first
-    # word of a warning is no disk.
-    smartrun --scan | sed -e 's/#.*//' | awk '$1 ~ /^\/dev\// { print $1 "||" }' \
+    # stderr. A diagnostic may also begin with /dev, so require the
+    # scan record's "device -d TYPE" fields (smartctl.cpp).
+    smartrun --scan | awk '$1 ~ /^\/dev\// && $2 == "-d" && NF >= 3 { print $1 "||" }' \
         > "$WORKDIR/devices"
 else
     printf '%s' "$DEVLIST" > "$WORKDIR/devices"
@@ -640,7 +640,7 @@ fi
 # "path|options|alias", which no pattern anchored with "$" can match.
 if [ -n "$EXCLUDE" ]; then
     while IFS= read -r line; do
-        printf '%s\n' "${line%%|*}" | grep -Eq "$EXCLUDE" && continue
+        printf '%s\n' "${line%%|*}" | grep -Eq -e "$EXCLUDE" && continue
         printf '%s\n' "$line"
     done < "$WORKDIR/devices" > "$WORKDIR/devices.tmp"
     mv "$WORKDIR/devices.tmp" "$WORKDIR/devices"

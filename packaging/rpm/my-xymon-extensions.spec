@@ -532,6 +532,8 @@ exit 0
   left out silently. Blanks count as "_" in the table and DISK_EXCLUDE.
 - opkg: the leftover list of a removed feed no longer triggers "opkg
   update" in every run (or a permanent warning with OPKG_UPDATE=never).
+  Refresh missing lists even if other feeds are fresh, and report an
+  unknown update count if lists are still incomplete after a refresh.
   New setting OPKG_LIFETIME for intervals above 30 minutes.
 - xymonext: a state file the user cannot read (left by a run as root)
   no longer empties the table and turns the column green.
@@ -541,10 +543,12 @@ exit 0
   stamp says. Entries dated 01.01.70 (box without the time) or from
   before the end of daylight saving time counted as new in every poll
   and kept the column yellow. The stamp in "[2 Meldungen seit ...]"
-  starts no entry of its own. A server error for /igddesc.xml is no
-  longer reported as a changed exposure setting.
+  starts no entry of its own. Keep fingerprints instead of raw log
+  messages and report the first entry after a valid empty log. A
+  server error for /igddesc.xml is no longer reported as a changed
+  exposure setting.
 - fritzbox, fritz-wifi (server): retries for devices that are off leave
-  time for the devices polled after them.
+  time for the devices polled after them, even if a retry wakes up late.
 - FreeBSD: the package manifest could not be parsed by pkg(8).
 
 * Fri Dec 18 2026 roemer2201 <r.oliver@web.de> - 0.42.0-1

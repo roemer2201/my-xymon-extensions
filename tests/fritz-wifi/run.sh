@@ -291,6 +291,17 @@ PATH="${clock_path}:${PATH}" FRITZ_TEST_CLOCK_FILE=${TMP}/clock \
     --set FRITZ_WIFI_HOSTSCFG="${TMP}/deadhosts" --set FRITZ_WIFI_PASSFILE="${TMP}/deadpass"
 ok test "$(grep -c '^status+15 dead[1-4],lan\.wifi red .* - wifi: unreachable$' "${FW_MESSAGES}")" -eq 4
 ok has '^status\+15 powerline3,lan\.wifi green '
+# Preserve the later host's slice even when logging the intended retry
+# consumed time but the global deadline alone would still allow it.
+printf '1000\n' >"${TMP}/clock"
+{ head -n 1 "${TMP}/deadhosts"; cat "${HERE}/hosts"; } >"${TMP}/latehosts"
+PATH="${clock_path}:${PATH}" FRITZ_TEST_CLOCK_FILE=${TMP}/clock \
+    FRITZ_TEST_REAL_DATE=${clock_date} FRITZ_TEST_LOG_DELAY=6 FRITZ_TEST_SYSLOG=${FW_SYSLOG} \
+    FW_DOWN='198.51.100.1' run --set FRITZ_WIFI_RUN_BUDGET=20 \
+    --set FRITZ_WIFI_MAX_TIME=5 --set FRITZ_WIFI_RETRY_DELAY=0 \
+    --set FRITZ_WIFI_HOSTSCFG="${TMP}/latehosts" --set FRITZ_WIFI_PASSFILE="${TMP}/deadpass"
+ok test "$(grep -c 'http://198\.51\.100\.1:[^ ]*/tr64desc.xml' "${FW_LOG}/argv")" -eq 1
+ok has '^status\+15 powerline3,lan\.wifi green '
 # Leading zeroes are decimal, including delay and jitter values 08/09.
 printf '1000\n' >"${TMP}/clock"
 PATH="${clock_path}:${PATH}" FRITZ_TEST_CLOCK_FILE=${TMP}/clock \

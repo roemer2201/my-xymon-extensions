@@ -28,11 +28,14 @@ gone after every reboot. The extension therefore:
    default `/var/opkg-lists`),
 2. runs `opkg update` itself when the lists are missing or older than
    `OPKG_MAXAGE` hours (default 24; set `OPKG_UPDATE=never` if a
-   separate cron job keeps them current). The age of every configured
-   feed counts (`src` lines in `/etc/opkg.conf` and `/etc/opkg/*.conf`);
-   the leftover list of a removed feed is ignored, as opkg does,
-3. parses `opkg list-upgradable` and matches every upgradable package
-   name against the `OPKG_CRITICAL` glob patterns.
+   separate cron job keeps them current). Every configured feed needs
+   a readable list (`src` and `src/gz` lines in `/etc/opkg.conf` and
+   `/etc/opkg/*.conf`). A signature alone does not count, and leftover
+   lists from removed feeds are ignored,
+3. checks that the lists are available, then parses `opkg list-upgradable`
+   and matches every upgradable package name against the `OPKG_CRITICAL`
+   glob patterns. If lists are still missing, it reports the update
+   count as unknown and names any missing feeds.
 
 ## Colors
 
@@ -41,9 +44,9 @@ gone after every reboot. The extension therefore:
 | no updates available | `green` |
 | updates available | `yellow` |
 | an update matches an `OPKG_CRITICAL` pattern | `red` |
-| `opkg update` failed (old lists are still evaluated) | at least `yellow` |
+| `opkg update` failed (old lists are evaluated if complete) | at least `yellow` |
 | lists stale and `OPKG_UPDATE=never` | at least `yellow` |
-| no lists at all (update failed or disabled) | `yellow` |
+| one or more required lists unavailable after the refresh or with refresh disabled | `yellow` |
 | `opkg list-upgradable` failed | `yellow` |
 | opkg not installed | `clear` |
 
@@ -66,10 +69,14 @@ value set there wins over the environment). See the shipped
 | `OPKG_UPDATE` | `auto` | `auto`: run `opkg update` when lists are missing/stale; `never` |
 | `OPKG_MAXAGE` | `24` | hours before lists count as stale; `0` = no age check |
 | `OPKG_CRITICAL` | see opkg.cfg | glob patterns that turn an update red |
-| `OPKG_CONF` | `/etc/opkg.conf` | parsed for `lists_dir` |
+| `OPKG_CONF` | `/etc/opkg.conf` | parsed for `lists_dir` and feed names |
+| `OPKG_CONF_DIR` | `/etc/opkg` (the `OPKG_CONF` path without `.conf`) | opkg's directory for additional `*.conf` files, read for feed names |
 | `OPKG_LISTSDIR` | (auto) | package lists directory override |
 | `OPKG_TIMEOUT` | `180` | seconds for `opkg update` (needs `timeout(1)`), below the 4-minute runner interval; `0` = off |
 | `OPKG_LIFETIME` | `30` | minutes until the column turns purple without a new status; must exceed the interval of the task |
+
+If setting `OPKG_CONF_DIR` in `opkg.cfg`, export it so the opkg command
+also uses the same directory.
 
 ## Graphing (Xymon server setup)
 

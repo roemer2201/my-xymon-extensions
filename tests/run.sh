@@ -248,7 +248,8 @@ cat > "$TMP/smart-scan" <<'EOF'
 case "$*" in
     *--scan*)
         echo "/dev/tsdc -d scsi # /dev/tsdc, SCSI device"
-        echo "smartctl: a warning on stderr" >&2 ;;
+        echo "smartctl: a warning on stderr" >&2
+        echo "/dev/tsda: a diagnostic prefixed by a device name" >&2 ;;
     *) exec "$FAKESMARTCTL" "$@" ;;
 esac
 EOF
@@ -1661,13 +1662,37 @@ for ol in base base.sig; do
         "a stale $ol of a configured feed triggers opkg update"
 done
 rm -f "$FAKEOPKG_LISTSDIR/base.sig"
-# Unknown feed names (another opkg layout): every list counts.
+# Fresh lists for other feeds and a signature for the missing one
+# cannot make an incomplete package view look up to date. Check an
+# explicit opkg.conf.d layout too.
+mkdir -p "$TMP/opkgconf/custom"
+printf 'src/gz base https://feeds.example.org/base\nsrc/gz extra https://feeds.example.org/extra\n' \
+    > "$TMP/opkgconf/custom/distfeeds.conf"
+touch "$FAKEOPKG_LISTSDIR/extra.sig"
+: > "$FAKEOPKG_LOG"
+# shellcheck disable=SC2086
+out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" OPKG_CONF_DIR="$TMP/opkgconf/custom" \
+    OPKG_MAXAGE=0 $TESTSH "$REPO/extensions/opkg/opkg.sh")
+expect "$(cat "$FAKEOPKG_LOG")" '^update$' "a missing configured feed triggers refresh even with age checks off"
+expect "$out" '^status testhost\.opkg yellow .*update status unknown' "a refresh that leaves a feed missing cannot report green"
+expect "$out" '^    extra$' "the missing feed is named even when its signature exists"
+expect_not "$(cat "$FAKEOPKG_LOG")" '^list-upgradable$' "a partial package view is not evaluated as complete"
+: > "$FAKEOPKG_LOG"
+# shellcheck disable=SC2086
+out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" OPKG_CONF_DIR="$TMP/opkgconf/custom" \
+    OPKG_UPDATE=never $TESTSH "$REPO/extensions/opkg/opkg.sh")
+expect "$out" '^status testhost\.opkg yellow .*update status unknown' "external refresh mode still reports missing feeds"
+expect_not "$(cat "$FAKEOPKG_LOG")" '^update$' "external refresh mode leaves downloads to the scheduler"
+rm -f "$FAKEOPKG_LISTSDIR/extra.sig"
+
+# An inventory with no matching list is incomplete even if old files
+# from previously configured feeds still exist.
 printf 'src/gz other https://feeds.example.org/other\n' > "$TMP/opkgconf/opkg/distfeeds.conf"
 : > "$FAKEOPKG_LOG"
 # shellcheck disable=SC2086
 out=$(OPKG_CONF="$TMP/opkgconf/opkg.conf" $TESTSH "$REPO/extensions/opkg/opkg.sh")
 expect "$(cat "$FAKEOPKG_LOG")" '^update$' \
-    "without a list of a known feed every old list counts as stale"
+    "leftover lists cannot substitute for any configured feed"
 rm -rf "$TMP/opkgconf"
 rm -f "$FAKEOPKG_LISTSDIR/gone" "$FAKEOPKG_LISTSDIR/gone.sig"
 
@@ -1724,6 +1749,14 @@ expect "$out" '&yellow opkg update failed' \
     "failed update note present"
 expect "$out" '&yellow luci-base ' \
     "old lists are still evaluated after a failed update"
+
+# A failed refresh can lose a list, so check the files again rather
+# than evaluating the inventory that was usable before the attempt.
+: > "$FAKEOPKG_LOG"
+# shellcheck disable=SC2086
+out=$(FAKEOPKG_UPDATE_RC=1 FAKEOPKG_DROP_LIST=base $TESTSH "$REPO/extensions/opkg/opkg.sh")
+expect "$out" '^status testhost\.opkg yellow .*update status unknown' "a list lost during a failed refresh leaves update status unknown"
+expect_not "$(cat "$FAKEOPKG_LOG")" '^list-upgradable$' "lists lost during refresh are not evaluated"
 
 # "opkg update" fails and there are no lists at all: status unknown
 rm -rf "$FAKEOPKG_LISTSDIR"

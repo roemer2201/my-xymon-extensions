@@ -20,7 +20,7 @@
 # (see the shipped opkg.cfg; the config file wins over the
 # environment).
 
-# Version: 1.1.0 (2026-12-22)
+# Version: 1.1.1 (2026-12-22)
 
 set -u
 
@@ -143,43 +143,53 @@ lists_present() {
     find "$OPKG_LISTSDIR" -type f -print 2>/dev/null | grep -q .
 }
 
-# feeds -> the names of the configured feeds, one per line. opkg reads
-# opkg.conf and opkg/*.conf next to it ("src/gz NAME URL") and stores
-# the list of a feed as LISTSDIR/NAME, its signature as NAME.sig
-# (opkg-lede, libopkg/opkg_conf.c and opkg_cmd.c).
+# feeds -> the configured feed names. OpenWrt opkg also honors the
+# OPKG_CONF_DIR environment variable for its *.conf files.
 feeds() {
-    for f_conf in "$OPKG_CONF" "${OPKG_CONF%.conf}"/*.conf; do
-        [ -r "$f_conf" ] || continue
-        awk '$1 == "src" || $1 == "src/gz" { gsub(/"/, "", $2); print $2 }' "$f_conf"
+    for f_conf in "${OPKG_CONF}" "${OPKG_CONF_DIR:-${OPKG_CONF%.conf}}"/*.conf; do
+        if [ ! -f "${f_conf}" ] || [ ! -r "${f_conf}" ]; then
+            continue
+        fi
+        awk 'NF >= 3 && ($1 == "src" || $1 == "src/gz") {
+            gsub(/"/, "", $2); if ($2 != "") print $2
+        }' "${f_conf}" || return 1
     done
 }
+feeds > "${WORKDIR}/feeds" || exit 1
 
 # any_stale REF -> true if a list is not newer than REF. The list of a
 # feed that is no longer configured does not count: "opkg update" never
-# touches it again, so it would be stale until the next reboot. If no
-# list belongs to a known feed, the names tell nothing: all count.
+# touches it again. Without configuration all files count as before.
 any_stale() {
-    feeds > "$WORKDIR/feeds"
-    find "$OPKG_LISTSDIR" -type f -print > "$WORKDIR/lists" 2>/dev/null
-    find "$OPKG_LISTSDIR" -type f ! -newer "$1" -print > "$WORKDIR/old" 2>/dev/null
+    find "$OPKG_LISTSDIR" -type f ! -newer "$1" -print > "$WORKDIR/old" 2>/dev/null || return 0
     awk '
-        FILENAME == feedfile { feed[$0] = 1; next }
+        FILENAME == feedfile { feed[$0] = 1; known = 1; next }
         { name = $0; sub(/.*\//, "", name); sub(/\.sig$/, "", name) }
-        FILENAME == listfile { if (name in feed) known = 1; next }
         !known || (name in feed) { stale = 1 }
         END { exit !stale }
-    ' feedfile="$WORKDIR/feeds" listfile="$WORKDIR/lists" \
-        "$WORKDIR/feeds" "$WORKDIR/lists" "$WORKDIR/old"
+    ' feedfile="$WORKDIR/feeds" "$WORKDIR/feeds" "$WORKDIR/old"
 }
 
-# lists_state -> missing|fresh|stale. Age check without stat(1) (not
+# lists_state -> missing|incomplete|fresh|stale. Age check without stat(1) (not
 # portable): create a reference file OPKG_MAXAGE hours old and ask
 # find -newer. Both date variants are tried - GNU and BusyBox take
 # -d @epoch, FreeBSD takes -r epoch (in that order on purpose: GNU
 # date -r means "mtime of file"). If no variant works, "stale" is the
 # conservative answer.
 lists_state() {
-    if ! lists_present; then
+    if [ -s "${WORKDIR}/feeds" ]; then
+        : > "${WORKDIR}/missing"
+        while IFS= read -r ls_feed; do
+            # A leftover signature is not a package list.
+            if [ ! -f "${OPKG_LISTSDIR}/${ls_feed}" ] || [ ! -r "${OPKG_LISTSDIR}/${ls_feed}" ]; then
+                printf '%s\n' "${ls_feed}" >> "${WORKDIR}/missing"
+            fi
+        done < "${WORKDIR}/feeds"
+        if [ -s "${WORKDIR}/missing" ]; then
+            echo incomplete
+            return
+        fi
+    elif ! lists_present; then
         echo missing
         return
     fi
@@ -216,15 +226,8 @@ UPDATE_RAN=no
 
 if [ "$STATE" != "fresh" ] && [ "$OPKG_UPDATE" = "auto" ]; then
     UPDATE_RAN=yes
-    if run_update > "$WORKDIR/update.out" 2>&1; then
-        if lists_present; then
-            STATE=fresh
-        else
-            STATE=missing
-        fi
-    else
-        UPDATE_FAILED=yes
-    fi
+    run_update > "$WORKDIR/update.out" 2>&1 || UPDATE_FAILED=yes
+    STATE=$(lists_state)
 fi
 
 NOTES="$WORKDIR/notes"
@@ -238,16 +241,25 @@ if [ "$UPDATE_FAILED" = "yes" ]; then
         printf '\n'
     } >> "$NOTES"
     NOTECOLOR=yellow
-elif [ "$STATE" = "stale" ] && [ "$OPKG_UPDATE" != "auto" ]; then
-    printf '&yellow package lists are older than %s hour(s) and OPKG_UPDATE=never - the reported state may be outdated.\n\n' \
-        "$OPKG_MAXAGE" >> "$NOTES"
+elif [ "$STATE" = "stale" ]; then
+    if [ "${OPKG_UPDATE}" = never ]; then
+        printf '&yellow package lists are older than %s hour(s) and OPKG_UPDATE=never - the reported state may be outdated.\n\n' \
+            "${OPKG_MAXAGE}" >> "${NOTES}"
+    else
+        printf '&yellow package lists are still older than %s hour(s) after opkg update.\n\n' "${OPKG_MAXAGE}" >> "${NOTES}"
+    fi
     NOTECOLOR=yellow
 fi
 
-if [ "$STATE" = "missing" ]; then
+if [ "${STATE}" = missing ] || [ "${STATE}" = incomplete ]; then
     {
         cat "$NOTES"
-        printf '&yellow no opkg package lists found in %s - update status unknown.\n' "$OPKG_LISTSDIR"
+        if [ "${STATE}" = incomplete ]; then
+            printf '&yellow missing or unreadable package lists for configured feeds in %s:\n' "${OPKG_LISTSDIR}"
+            sort -u "${WORKDIR}/missing" | sed 's/^/    /'
+        else
+            printf '&yellow no opkg package lists found in %s - update status unknown.\n' "${OPKG_LISTSDIR}"
+        fi
         if [ "$OPKG_UPDATE" != "auto" ]; then
             printf '\nOPKG_UPDATE=never is set, so this extension does not download them itself.\nRun "opkg update" (e.g. from cron) or set OPKG_UPDATE=auto.\n'
         fi

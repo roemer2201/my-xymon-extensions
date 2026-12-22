@@ -10,7 +10,7 @@
 # login becomes a graph gap, never a zero. Metrics TR-064 does not
 # provide (busy, noise, airtime, retries, throughput) are not created.
 #
-# Version: 1.3.2  (2026-12-22)
+# Version: 1.3.3  (2026-12-22)
 #
 # Program flow:
 # 1. Resolve settings (defaults < config < environment < CLI), validate
@@ -30,7 +30,7 @@
 # Usage: fritz-wifi.sh --config FILE [--host NAME] [--dry-run] [--help]
 set -u
 CONFIG_NAME=fritz-wifi.cfg
-SCRIPT_VERSION=1.3.2
+SCRIPT_VERSION=1.3.3
 
 usage() {
     cat <<'EOF'
@@ -307,7 +307,7 @@ fi
 # when the device never replies. Expired requests are never started.
 request_time_available() {
     now=$(date +%s) || fail 'Cannot read the current time'
-    [ "$((now + FRITZ_WIFI_MAX_TIME))" -le "${poll_deadline}" ]
+    [ "$((now + FRITZ_WIFI_MAX_TIME + ${1:-0}))" -le "${poll_deadline}" ]
 }
 
 # retry_wait TRY LABEL - after a transport error (curl failed, e.g. the
@@ -328,8 +328,8 @@ retry_wait() {
     if [ "${FRITZ_WIFI_RETRY_DELAY}" -ne 0 ]; then
         sleep "${FRITZ_WIFI_RETRY_DELAY}" || return 1
     fi
-    # Logging and a late wake-up may consume the slot reserved above.
-    request_time_available
+    # Recheck the reservation for the other hosts after logging and sleep.
+    request_time_available "${rw_keep}"
 }
 
 # retry_note LABEL TRIES ERROR - a request that succeeded only after

@@ -17,7 +17,7 @@
 # NCV - keep an explicit U: a failed poll becomes a graph gap, never a
 # zero. Only read-only TR-064 actions are ever sent.
 #
-# Version: 1.2.2  (2026-12-22)
+# Version: 1.2.3  (2026-12-22)
 #
 # Program flow:
 # 1. Resolve settings (defaults < config < environment < CLI), validate
@@ -37,7 +37,7 @@
 # Usage: fritzbox.sh --config FILE [--host NAME] [--dry-run] [--help]
 set -u
 CONFIG_NAME=fritzbox.cfg
-SCRIPT_VERSION=1.2.2
+SCRIPT_VERSION=1.2.3
 
 usage() {
     cat <<'EOF'
@@ -366,7 +366,7 @@ fi
 # when the device never replies. Expired requests are never started.
 request_time_available() {
     rt_now=$(date +%s) || fail 'Cannot read the current time'
-    [ "$((rt_now + FRITZBOX_MAX_TIME))" -le "${poll_deadline}" ]
+    [ "$((rt_now + FRITZBOX_MAX_TIME + ${1:-0}))" -le "${poll_deadline}" ]
 }
 
 # ----------------------------------------------------------------------
@@ -655,8 +655,8 @@ retry_wait() {
     if [ "${FRITZBOX_RETRY_DELAY}" -ne 0 ]; then
         sleep "${FRITZBOX_RETRY_DELAY}" || return 1
     fi
-    # Logging and a late wake-up may consume the slot reserved above.
-    request_time_available
+    # Recheck the reservation for the other hosts after logging and sleep.
+    request_time_available "${rw_keep}"
 }
 
 # retry_note LABEL TRIES ERROR - a request that succeeded only after
@@ -1436,7 +1436,7 @@ log_entries() {
         { buf = buf " " $0 }
         END {
             b = index(buf, "<NewDeviceLog>"); e = index(buf, "</NewDeviceLog>")
-            if (!b || e <= b) exit
+            if (!b || e <= b) exit (buf ~ /<NewDeviceLog[[:space:]]*\/>/ ? 0 : 1)
             s = substr(buf, b + 14, e - b - 14)
             gsub(/[\r\t]/, " ", s)
             re = "[0-9][0-9]\\.[0-9][0-9]\\.[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9]"
@@ -1452,6 +1452,7 @@ log_entries() {
                 s = substr(s, RSTART + RLENGTH)
             }
             if (n) msg[n] = msg[n] s
+            else if (s ~ /[^[:space:]]/) exit 1
             for (i = 1; i <= n; i++) {
                 t = msg[i]; gsub(/  +/, " ", t); sub(/^ /, "", t); sub(/ $/, "", t)
                 k = substr(ts[i], 7, 2) substr(ts[i], 4, 2) substr(ts[i], 1, 2) \
@@ -1462,6 +1463,15 @@ log_entries() {
         }' "${1}"
 }
 
+# Fingerprint each full stamp and message before comparing observations.
+# Persistent state needs equality and the number of copies, no raw text.
+log_fingerprints() {
+    while IFS= read -r lf_entry; do
+        lf_digest=$(printf '%s\n' "${lf_entry}" | sha256sum) || return 1
+        printf '%s\n' "${lf_digest%% *}"
+    done
+}
+
 mod_log() {
     col_begin fritzlog 'Event log'
     l_svc=urn:dslforum-org:service:DeviceInfo:1
@@ -1469,7 +1479,13 @@ mod_log() {
         [ "${host_abort}" != 0 ] || summary='TR-064 error'
         col_end; return
     fi
-    log_entries "${hw}/resp" >"${cdir}/entries" || fail 'Cannot parse the event log'
+    if ! log_entries "${hw}/resp" >"${cdir}/entries"; then
+        note yellow 'Cannot parse the event log response'
+        summary='invalid event log response'; partial=1
+        col_end; return
+    fi
+    sed 's/^[^|]*|//' "${cdir}/entries" >"${cdir}/entry-text" || fail 'Cannot prepare log fingerprints'
+    log_fingerprints <"${cdir}/entry-text" >"${cdir}/fingerprints" || fail 'Cannot fingerprint the event log'
 
     # Rules: "category color ERE", first match wins. Bad lines are
     # skipped with a warning that names the line number.
@@ -1499,34 +1515,37 @@ mod_log() {
     # New entries: those that were not in the log at the last poll. Their
     # time stamps cannot tell: the clock goes back at the end of daylight
     # saving time, and entries written before the box knows the time carry
-    # 01.01.70, i.e. they would count as new in every poll until they drop
-    # out of the log. So the state holds the entries themselves:
-    #   last KEY COUNT       newest key seen and its number of entries
-    #   seen STAMP|MESSAGE   one line per entry of the last poll
-    #   hold ...             see hold_add
-    # The first poll (no state) is the baseline: nothing is new. A state
-    # without "seen" lines (up to 1.2.1) is compared by key once.
+    # 01.01.70. Persist only fingerprints, including duplicates:
+    #   eventlog 1            a valid poll was recorded, possibly empty
+    #   last KEY COUNT        newest dated key seen and its count
+    #   fingerprint SHA256    one line per entry of the last poll
+    #   hold ...              see hold_add
+    # A legacy state with only "last" is compared by time once.
     l_state=$(state_file log)
     : >"${cdir}/seen"
-    l_last=''
+    l_last='' l_initialized=0
     if [ -r "${l_state}" ]; then
-        awk '/^seen / { print substr($0, 6) }' "${l_state}" >"${cdir}/seen" || fail 'Cannot read the event log state'
+        awk '/^fingerprint / { print $2 }' "${l_state}" >"${cdir}/seen" || fail 'Cannot read the event log state'
+        # Accept the previous plain-text snapshots once, then drop them.
+        awk '/^seen / { print substr($0, 6) }' "${l_state}" >"${cdir}/old-text" || fail 'Cannot read the event log state'
+        log_fingerprints <"${cdir}/old-text" >>"${cdir}/seen" || fail 'Cannot fingerprint the old event log'
+        if grep -qx 'eventlog 1' "${l_state}" || [ -s "${cdir}/seen" ]; then l_initialized=1; fi
         l_last=$(awk '$1 == "last" && NF == 3 && $2 $3 ~ /^[0-9]+$/ { print $2, $3; exit }' "${l_state}")
     fi
     l_lastkey=${l_last% *} l_lastcount=${l_last#* }
     l_newest=$(awk -F'|' '$1 + 0 > 0 { print $1; exit }' "${cdir}/entries")
-    # A log that shares no entry with the last poll and whose newest one
-    # is older than the last one seen was replaced: a new baseline.
+    # Keep the older-log reset heuristic for a disjoint dated snapshot.
     l_common=$(awk 'FILENAME == seenfile { seen[$0] = 1; next }
-        { id = $0; sub(/^[^|]*[|]/, "", id); if (id in seen) { print 1; exit } }' \
-        seenfile="${cdir}/seen" "${cdir}/seen" "${cdir}/entries")
+        $0 in seen { print 1; exit }' \
+        seenfile="${cdir}/seen" "${cdir}/seen" "${cdir}/fingerprints")
     l_mode=normal
-    if [ -z "${l_lastkey}" ] && [ ! -s "${cdir}/seen" ]; then
+    if [ "${l_initialized}" = 0 ] && [ -z "${l_lastkey}" ]; then
         l_mode=baseline
     elif [ -z "${l_common}" ] && [ -n "${l_lastkey}" ] && [ -n "${l_newest}" ] && [ "${l_newest}" -lt "${l_lastkey}" ]; then
         l_mode=reset
     fi
     awk -F'|' -v rules="${cdir}/rules" -v seenfile="${cdir}/seen" -v last="${l_lastkey:-0}" \
+        -v ids="${cdir}/fingerprints" -v initialized="${l_initialized}" \
         -v cnt="${l_lastcount:-0}" -v mode="${l_mode}" -v unc="${FRITZBOX_LOG_UNMATCHED_COLOR}" '
         BEGIN {
             while ((getline line < rules) > 0) {
@@ -1534,15 +1553,15 @@ mod_log() {
                 rest = substr(line, length(rc[n]) + 2)
                 rk[n] = rest; sub(/ .*/, "", rk[n]); rr[n] = substr(rest, length(rk[n]) + 2)
             }
-            while ((getline line < seenfile) > 0) { seen[line]++; haveseen = 1 }
+            while ((getline line < seenfile) > 0) seen[line]++
         }
         {
-            id = $0; sub(/^[^|]*[|]/, "", id)
+            if ((getline id < ids) != 1) exit 1
             if ($1 == last) atlast++
             new = 0
             if (mode == "normal") {
                 # Equal entries of one second are told apart by number.
-                if (haveseen) { new = !(seen[id] > 0); if (!new) seen[id]-- }
+                if (initialized) { new = !(seen[id] > 0); if (!new) seen[id]-- }
                 else new = ($1 > last) || ($1 == last && atlast > cnt)
             }
             # A message may contain "|": everything after the stamp is it.
@@ -1564,12 +1583,15 @@ mod_log() {
     awk '{ l[NR] = $0 } END { for (i = NR; i > 0 && i > NR - 50; i--) print l[i] }' "${cdir}/holds" >"${cdir}/holds.keep"
     holds_note "$(cat "${cdir}/holds.keep")"
     {
+        if [ "${l_initialized}" = 1 ] || [ -s "${cdir}/fingerprints" ] || [ -z "${l_lastkey}" ]; then
+            printf 'eventlog 1\n'
+        fi
         if [ -n "${l_newest}" ]; then printf 'last %s %s\n' "${l_newest}" "${l_count}"
         elif [ -n "${l_lastkey}" ]; then printf 'last %s %s\n' "${l_lastkey}" "${l_lastcount:-0}"
         fi
         # An empty answer is no proof of an empty log: keep the old list.
-        if [ -s "${cdir}/entries" ]; then sed 's/^[^|]*|/seen /' "${cdir}/entries"
-        else sed 's/^/seen /' "${cdir}/seen"; fi
+        if [ -s "${cdir}/fingerprints" ]; then sed 's/^/fingerprint /' "${cdir}/fingerprints"
+        else sed 's/^/fingerprint /' "${cdir}/seen"; fi
         cat "${cdir}/holds.keep"
     } | save_state log
 
