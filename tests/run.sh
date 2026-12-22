@@ -1922,6 +1922,7 @@ unset DNF_COLUMN DNF_MAXAGE DNF_TIMEOUT DNF_LIFETIME DNF_UPDATES_COLOR \
     DNF_SEC_CRITICAL_COLOR DNF_SEC_IMPORTANT_COLOR DNF_SEC_MODERATE_COLOR \
     DNF_SEC_LOW_COLOR DNF_SEC_UNKNOWN_COLOR DNF_REBOOT_COLOR DNF_SHOW_CVES \
     DNF_REUSE_WATCH DNF_BOOTID DNF_INSTALL_AGE FAKEDNF_VERSION \
+    DNF_NO_REPO_GPGCHECK DNF_RETRY_DELAY FAKEDNF_KEYREPO FAKEDNF_KEYSKIP FAKEDNF_RACE \
     FAKERPM_DAYS FAKERPM_RC 2>/dev/null || true
 # The scenarios share $XYMONTMP and repository lists, so reusing dnf's
 # answers would mix them up: off here, tested on its own below.
@@ -2093,9 +2094,11 @@ expect "$(cat "$FAKERPM_LOG")" '^-qa --qf %\{NAME\} %\{INSTALLTIME\}\\n$' \
 calls=$(cat "$FAKEDNF_LOG")
 expect_not "$(printf '%s\n' "$calls" | grep -v '^-C ')" '.' \
     "every dnf query is cache-only (-C)"
-expect "$calls" '^-C -q updateinfo summary --updates --security$' \
+expect_not "$(printf '%s\n' "$calls" | grep -Ev '^-C (--version$|--assumeno )')" '.' \
+    "every dnf query answers questions with no (--assumeno)"
+expect "$calls" '^-C --assumeno -q updateinfo summary --updates --security$' \
     "dnf updateinfo summary --updates --security is evaluated"
-expect "$calls" '^-C -q updateinfo list --updates --security --with-cve$' \
+expect "$calls" '^-C --assumeno -q updateinfo list --updates --security --with-cve$' \
     "dnf updateinfo list --updates --security --with-cve is evaluated"
 expect_not "$calls" 'refresh|makecache|upgrade|install' \
     "nothing is refreshed, downloaded or installed"
@@ -2244,6 +2247,73 @@ expect "$out" '^reboot : 1$' "a reboot dnf reported is sent all the same"
 dnf_cache timeout
 out=$(dnf_run timeout)
 expect "$out" 'did not finish within 120 second' "a dnf call killed by timeout(1) is reported as such"
+expect "$out" 'waiting for the download of$' "... with a hint at the key download of repo_gpgcheck=1"
+
+# --- signed metadata (repo_gpgcheck=1) ---------------------------------
+# The user has no access to the key: dnf downloads it and asks. The
+# messages are those of dnf 4.14 (reproduced with a signed repository).
+dnf_cache updates
+out=$(dnf_run updates FAKEDNF_KEYREPO=TurboVNC)
+expect "$out" '^status\+30 testhost\.dnf yellow .* - dnf: update status unknown$' \
+    "signed metadata without the key: yellow, status unknown"
+expect "$out" '^&yellow "dnf -C --assumeno check-update" failed \(exit code 1\)' \
+    "the failed command is shown with its options"
+expect "$out" '^The metadata of repository TurboVNC is signed \(repo_gpgcheck=1\)' "the repository is named"
+expect "$out" '^    DNF_NO_REPO_GPGCHECK="TurboVNC"$' "the setting to add is spelled out"
+expect_not "$out" 'dnf makecache' "makecache is not suggested, it would not help"
+expect_not "$(dnf_ncv "$out")" '^(STRAY|UNKNOWN) ' "that report is hidden from the NCV parser too"
+out=$(dnf_run updates FAKEDNF_KEYREPO=TurboVNC DNF_NO_REPO_GPGCHECK="VirtualGL extras")
+expect "$out" '^    DNF_NO_REPO_GPGCHECK="VirtualGL extras TurboVNC"$' \
+    "the hint keeps the repositories already listed"
+out=$(dnf_run updates FAKEDNF_KEYREPO=TurboVNC DNF_NO_REPO_GPGCHECK="TurboVNC VirtualGL")
+expect "$out" '^status\+30 testhost\.dnf red .* - dnf: 12 security update\(s\)' \
+    "DNF_NO_REPO_GPGCHECK: the updates are found again"
+calls=$(cat "$FAKEDNF_LOG")
+expect "$calls" '^-C --assumeno --setopt=TurboVNC\.repo_gpgcheck=0 --setopt=VirtualGL\.repo_gpgcheck=0 -q check-update$' \
+    "one --setopt per repository is built from it"
+expect_not "$(printf '%s\n' "$calls" | grep -v -e '--setopt=TurboVNC\.repo_gpgcheck=0' -e '--version$')" '.' \
+    "every query gets the options"
+expect "$out" '^Read without checking the metadata signature again \(DNF_NO_REPO_GPGCHECK\): TurboVNC VirtualGL$' \
+    "the status names those repositories"
+# A pattern is matched by dnf, never expanded by the shell.
+mkdir -p "$TMP/dnf-glob"
+: > "$TMP/dnf-glob/--setopt=TurboXXX.repo_gpgcheck=0"
+: > "$TMP/dnf-glob/TurboXXX"
+out=$(cd "$TMP/dnf-glob" && dnf_run updates FAKEDNF_KEYREPO=TurboVNC DNF_NO_REPO_GPGCHECK='Turbo*')
+expect "$out" '^status\+30 testhost\.dnf red ' "a pattern matches the repository"
+expect "$(cat "$FAKEDNF_LOG")" '^-C --assumeno --setopt=Turbo\*\.repo_gpgcheck=0 -q check-update$' \
+    "the pattern reaches dnf unchanged"
+rm -rf "$TMP/dnf-glob"
+out=$(dnf_run updates DNF_NO_REPO_GPGCHECK='TurboVNC.repo_gpgcheck=0 extras')
+expect "$out" '^&yellow dnf\.cfg: ignored "TurboVNC\.repo_gpgcheck=0" in DNF_NO_REPO_GPGCHECK' \
+    "an entry that is no repository id is reported"
+expect "$(cat "$FAKEDNF_LOG")" '^-C --assumeno --setopt=extras\.repo_gpgcheck=0 -q check-update$' \
+    "the other entries still count"
+# skip_if_unavailable=1: dnf succeeds without the repository and, with
+# -q, says nothing about it.
+out=$(dnf_run updates FAKEDNF_KEYREPO=TurboVNC FAKEDNF_KEYSKIP=yes)
+expect "$out" '^status\+30 testhost\.dnf red .*partial results.*1 repository problem\(s\)$' \
+    "a repository dnf left out makes the result partial"
+expect "$out" '^&yellow dnf left out a repository: ' "the status says so"
+expect "$out" '^    key: https://repo\.example\.org/KEY$' "the key URL tells which one"
+expect_not "$out" '^(updates|security|cves) : ' "no partial counts for the graphs"
+dnf_cache clean
+out=$(dnf_run clean FAKEDNF_KEYREPO=TurboVNC FAKEDNF_KEYSKIP=yes)
+expect "$out" '^status\+30 testhost\.dnf yellow .* - dnf: update status incomplete, 1 repository problem' \
+    "without other updates the column is yellow, not green"
+
+# --- refresh by root during the check ----------------------------------
+# libdnf deletes the old metadata before the new files are in place.
+: > "$TMP/dnf-race"
+out=$(dnf_run clean FAKEDNF_RACE="$TMP/dnf-race" DNF_RETRY_DELAY=1)
+expect "$out" '^status\+30 testhost\.dnf green ' "a cache that is back a moment later is no failure"
+: > "$TMP/dnf-race"
+out=$(dnf_run clean FAKEDNF_RACE="$TMP/dnf-race" DNF_RETRY_DELAY=0)
+expect "$out" "^    Error: Cache-only enabled but no cache for 'appstream'$" "DNF_RETRY_DELAY=0 reports it at once"
+rm -f "$TMP/dnf-race"
+rm -rf "$FAKEDNF_CACHE/baseos-0123456789abcdef"
+out=$(dnf_run nocache DNF_RETRY_DELAY=1)
+expect "$(grep -c 'check-update$' "$FAKEDNF_LOG")" '^1$' "no second try when the cache was missing before"
 
 # --- no enabled repository ---------------------------------------------
 out=$(dnf_run norepos)
@@ -2475,6 +2545,12 @@ expect "$out2" '^installage : 3\.00$' "reuse: the installation time travels with
 expect "$out1" '^reused : 0$' "reuse: the first run says it asked dnf"
 expect "$out2" '^reused : 1$' "reuse: the second run says it reused the answers"
 
+dnf_reuse_run DNF_NO_REPO_GPGCHECK=extras > /dev/null
+dnf_expect_asked yes "reuse: a change of DNF_NO_REPO_GPGCHECK asks dnf again"
+dnf_reuse_run FAKEDNF_KEYREPO=TurboVNC FAKEDNF_KEYSKIP=yes > /dev/null
+dnf_reuse_run FAKEDNF_KEYREPO=TurboVNC FAKEDNF_KEYSKIP=yes > /dev/null
+dnf_expect_asked yes "reuse: answers without a left out repository are not saved"
+rm -f "$TMP"/dnf-reuse.*
 printf 'boot-2\n' > "$TMP/dnf-bootid"
 dnf_reuse_run > /dev/null
 dnf_expect_asked yes "reuse: a reboot (new boot id) asks dnf again"

@@ -518,6 +518,17 @@ done
 exit 0
 
 %changelog
+* Wed Dec 23 2026 roemer2201 <r.oliver@web.de> - 0.44.0-1
+- dnf: every query runs with --assumeno and without stdin. Without
+  access to the key of signed metadata (repo_gpgcheck=1) dnf downloads
+  the key and asks whether to import it, which could block the test.
+- dnf: new setting DNF_NO_REPO_GPGCHECK, a list of repositories whose
+  cached metadata is read with --setopt=REPO.repo_gpgcheck=0. The status
+  names the repository and the setting when it is needed, also if dnf
+  leaves the repository out without a message (skip_if_unavailable=1).
+- dnf: a query that finds no cache because root refreshes it at that
+  moment is repeated once (DNF_RETRY_DELAY, 5 seconds).
+
 * Tue Dec 22 2026 roemer2201 <r.oliver@web.de> - 0.43.0-1
 - smart: the status text is closed to the server's NCV parser, which
   made RRD files such as smart,crc.rrd of it, with the values of all

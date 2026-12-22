@@ -17,10 +17,19 @@
 #   FAKEDNF_LOG      append each command line to this file (lets the
 #                    tests assert which commands were run)
 #   FAKEDNF_VERSION  first line of "dnf --version" (default 4.20.0)
+#   FAKEDNF_KEYREPO  a repository with repo_gpgcheck=1 whose key this user
+#                    cannot read: every query fails like dnf 4.14 with
+#                    --assumeno, unless --setopt=ID.repo_gpgcheck=0 (or a
+#                    pattern that matches) is given
+#   FAKEDNF_KEYSKIP  yes: that repository has skip_if_unavailable=1, dnf
+#                    leaves it out and carries on
+#   FAKEDNF_RACE     a file; the first query that finds it deletes it and
+#                    fails as if root refreshed the cache at that moment
 #
 # Every command must be called with -C: the extension
 # promises never to download anything, and a call without -C would do
-# exactly that on a real host. Such a call fails loudly here.
+# exactly that on a real host. Such a call fails loudly here. So does a
+# query without --assumeno, or with stdin open: both can wait forever.
 set -u
 
 if [ -n "${FAKEDNF_LOG:-}" ]; then
@@ -32,6 +41,28 @@ if [ "${1:-}" != "-C" ]; then
     exit 98
 fi
 shift
+assumeno=no
+keycheck=yes
+while :; do
+    case "${1:-}" in
+        --assumeno) assumeno=yes ;;
+        --setopt=*.repo_gpgcheck=0)
+            pattern=${1#--setopt=}
+            # shellcheck disable=SC2254  # dnf matches ids with fnmatch
+            case "${FAKEDNF_KEYREPO:-}" in ${pattern%.repo_gpgcheck=0}) keycheck=no ;; esac ;;
+        *) break ;;
+    esac
+    shift
+done
+if [ "$*" != "--version" ]; then
+    if [ "$assumeno" = no ]; then
+        echo "fakednf: called without --assumeno (could ask a question): $*" >&2
+        exit 98
+    elif [ -n "$(cat)" ]; then
+        echo "fakednf: stdin is open: $*" >&2
+        exit 98
+    fi
+fi
 [ "${1:-}" = "-q" ] && shift
 data="${FAKEDNF_DATA:?FAKEDNF_DATA must be exported by the test runner}"
 
@@ -49,6 +80,26 @@ case "$*" in
         echo "fakednf: unexpected invocation: $*" >&2
         exit 99
         ;;
+esac
+
+case "$name" in version|repolist) ;; *)
+    if [ -n "${FAKEDNF_RACE:-}" ] && [ -f "$FAKEDNF_RACE" ]; then
+        rm -f "$FAKEDNF_RACE"
+        echo "Error: Cache-only enabled but no cache for 'appstream'" >&2
+        exit 1
+    fi
+    if [ -n "${FAKEDNF_KEYREPO:-}" ] && [ "$keycheck" = yes ]; then
+        cat >&2 <<EOF
+Importing GPG key 0x72FEB9CE:
+ Userid     : "Example Project (Signing key) <key@example.org>"
+ Fingerprint: ECF0 1671 D05E 2A10 5FF8 4DC4 6BBE FA19 72FE B9CE
+ From       : https://repo.example.org/KEY
+EOF
+        if [ "${FAKEDNF_KEYSKIP:-no}" != yes ]; then
+            echo "Error: Cache-only enabled but no cache for '$FAKEDNF_KEYREPO'" >&2
+            exit 1
+        fi
+    fi ;;
 esac
 
 [ -f "$data/$name.err" ] && cat "$data/$name.err" >&2
