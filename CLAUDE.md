@@ -46,8 +46,11 @@ dnf is the one client extension whose launch snippet differs per
 package: the shared snippet carries a DISABLED line (deb and FreeBSD
 hosts have no dnf) and the rpm spec removes it in %install (pinned).
 Every dnf call uses -C to read root's system cache. Queries also use
---assumeno and never override signature checks. A repository that
-cannot be loaded must not silently disappear from the counts.
+--assumeno and override no signature check except repo_gpgcheck of the
+repositories the admin lists in DNF_NO_REPO_GPGCHECK (tests/dnf/fakednf
+refuses anything else). A repository that cannot be loaded is named and
+left out: it must neither disappear silently from the counts nor hide
+the updates of the others.
 The column is not called yum because hobbit-plugins owns
 clientlaunch.d/yum.cfg.
 nfsserver-sampler.sh is the one long-running client task: a second

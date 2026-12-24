@@ -79,25 +79,57 @@ rm -rf /var/tmp/dnf-xymon-*
 
 ### Signed metadata (`repo_gpgcheck=1`)
 
-DNF's keyring for signed metadata is separate from the RPM package
-keyring and from other repositories' metadata keyrings. If the Xymon
-user cannot access a trusted repository key, DNF may attempt to
-retrieve it even with `-C`. Queries use `--assumeno` and closed stdin
-to decline key prompts. `DNF_TIMEOUT` also limits the wait if a key
-server does not respond.
+For a repository with `repo_gpgcheck=1` dnf checks the signature of the
+cached metadata on every load, also with `-C`. The key ring for that is
+separate from the RPM one and belongs to the cache directory of the
+repository. If the Xymon user has no access to it, dnf **downloads the
+key** from the `gpgkey` URL and asks whether to import it. The result is
+`Cache-only enabled but no cache for 'TurboVNC'`, although root's cache is
+fine - or a call that hangs until `DNF_TIMEOUT` when the key server does
+not answer.
 
-The check preserves the configured metadata and package signature
-checks. If DNF cannot verify the metadata, the column turns yellow
-and omits the update counts. When investigating, check the repository
-key against the publisher and verify that DNF can access the trusted
-metadata keyring when run as the Xymon user.
+Every query runs with `--assumeno` and closed stdin, so the question never
+blocks the test. The repository is named, the column is at least yellow,
+and the check goes on without it, so that pending updates of the other
+repositories are still reported. Partial update counts are not sent to the
+graphs. There are two ways to get the updates of such a repository:
 
-A repository whose cache is missing before the query is listed by name;
-the check can still show confirmed updates from the other repositories.
-For repositories with a cache, the package and advisory queries require
-DNF to report load failures, even if `skip_if_unavailable=1` is set in
-the system configuration. In both cases the report omits partial update
-counts from the graphs.
+- let the Xymon user read the key ring,
+  `/var/cache/dnf/<repo>-<hash>/pubring`, or
+- list the repository in `dnf.cfg`:
+
+  ```sh
+  DNF_NO_REPO_GPGCHECK="TurboVNC VirtualGL"
+  ```
+
+  The test then adds one option per repository to its queries,
+
+  ```
+  dnf -C --assumeno --setopt=TurboVNC.repo_gpgcheck=0 --setopt=VirtualGL.repo_gpgcheck=0 ... -q check-update
+  ```
+
+  and neither the download nor the question happens.
+
+The setting is empty by default, and no other signature check is changed.
+It only affects the read-only queries of this test: root's dnf still
+checks the signature when it downloads the metadata, and `gpgcheck` (the
+package signatures) is not touched. What it gives up is that a change of
+root's cache after that check would show up here. Patterns (`Turbo*`) are
+matched by dnf; ids a host does not have are ignored, so one `dnf.cfg` can
+serve all hosts.
+
+### Repositories dnf cannot load
+
+With `skip_if_unavailable=1` dnf leaves out a repository it cannot load
+and exits successfully, without a message. The queries therefore run with
+`--setopt=*.skip_if_unavailable=0`, so that every failure is reported. A
+repository that fails, for whatever reason, is named and then left out of
+all queries with `--disablerepo`, like one whose cache is missing from the
+start. Only if no repository is left, or the error is not about one, does
+the test report "update status unknown".
+
+(Reproduced with dnf 4.14 and signed repositories whose key rings only root
+could read; `Repo::Impl::importRepoKeys()` in libdnf.)
 
 ### Refresh during the check
 
@@ -221,6 +253,7 @@ See the shipped [dnf.cfg](dnf.cfg).
 | `DNF_CACHEDIR` | `/var/cache/dnf` | dnf's system cache |
 | `DNF_MAXAGE` | `72` | hours before cached metadata counts as stale; `0` = no age check |
 | `DNF_TIMEOUT` | `120` | seconds per dnf call (needs `timeout(1)`); `0` = off |
+| `DNF_NO_REPO_GPGCHECK` | (empty) | repositories read with `repo_gpgcheck=0`, see [Signed metadata](#signed-metadata-repo_gpgcheck1) |
 | `DNF_RETRY_DELAY` | `5` | seconds before retrying once if a cache disappeared during the query; `0` = off |
 | `DNF_LIFETIME` | `30` | status validity in minutes (see below) |
 | `DNF_UPDATES_COLOR` | `yellow` | updates without a security advisory |
@@ -256,8 +289,9 @@ reboots. So a run reuses the answers of `check-update` and
 `updateinfo` from an earlier run - at most `DNF_REUSE` minutes old
 (60) - while all of this holds:
 
-- same dnf version, same enabled repositories, same mtime of each
-  repository's primary metadata and unchanged `repomd.xml` and detached signature
+- same dnf version, same `DNF_NO_REPO_GPGCHECK`, same enabled
+  repositories, same mtime of each repository's primary metadata and
+  unchanged `repomd.xml` and detached signature
   (a refresh touches the primary metadata, see "The
   metadata age"), same dnf binary and cache directory;
 - same boot id (`/proc/sys/kernel/random/boot_id`), so dnf's

@@ -522,10 +522,15 @@ exit 0
 - dnf: every query runs with --assumeno and without stdin. Without
   access to the key of signed metadata (repo_gpgcheck=1) dnf downloads
   the key and asks whether to import it, which could block the test.
-- dnf: preserve configured signature checks and report repository load
-  failures even with skip_if_unavailable enabled. A cache already
-  missing at the start is reported separately; confirmed updates
-  from the other repositories still appear without partial counts.
+- dnf: new setting DNF_NO_REPO_GPGCHECK, a list of repositories whose
+  cached metadata is read with --setopt=REPO.repo_gpgcheck=0, which
+  avoids the download and the question. Empty by default; no other
+  signature check is changed.
+- dnf: a repository that cannot be loaded is named and left out, also
+  with skip_if_unavailable=1. Confirmed updates of the other
+  repositories are still reported (critical ones red), without partial
+  counts in the graphs; so far one such repository made the whole
+  status unknown.
 - dnf: a query that finds no cache because root refreshes it at that
   moment is repeated once (DNF_RETRY_DELAY, 5 seconds).
 

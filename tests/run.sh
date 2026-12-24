@@ -1922,7 +1922,7 @@ unset DNF_COLUMN DNF_MAXAGE DNF_TIMEOUT DNF_LIFETIME DNF_UPDATES_COLOR \
     DNF_SEC_CRITICAL_COLOR DNF_SEC_IMPORTANT_COLOR DNF_SEC_MODERATE_COLOR \
     DNF_SEC_LOW_COLOR DNF_SEC_UNKNOWN_COLOR DNF_REBOOT_COLOR DNF_SHOW_CVES \
     DNF_REUSE_WATCH DNF_BOOTID DNF_INSTALL_AGE FAKEDNF_VERSION \
-    DNF_RETRY_DELAY FAKEDNF_KEYREPO FAKEDNF_KEYSKIP FAKEDNF_KEY_QUERY FAKEDNF_BAD_SIGNATURE FAKEDNF_RACE \
+    DNF_NO_REPO_GPGCHECK DNF_RETRY_DELAY FAKEDNF_KEYREPO FAKEDNF_KEYSKIP FAKEDNF_KEY_QUERY FAKEDNF_BAD_SIGNATURE FAKEDNF_RACE \
     FAKERPM_DAYS FAKERPM_RC 2>/dev/null || true
 # The scenarios share $XYMONTMP and repository lists, so reusing dnf's
 # answers would mix them up: off here, tested on its own below.
@@ -2249,34 +2249,90 @@ expect "$out" '^reboot : 1$' "a reboot dnf reported is sent all the same"
 dnf_cache timeout
 out=$(dnf_run timeout)
 expect "$out" 'did not finish within 120 second' "a dnf call killed by timeout(1) is reported as such"
-expect "$out" 'waiting to retrieve a repository signing key' "... with a hint at the key retrieval"
+expect "$out" 'waiting to retrieve the signing key of a repository' "... with a hint at the key retrieval"
 
 # --- signed metadata (repo_gpgcheck=1) ---------------------------------
 # The user has no access to the key: dnf downloads it and asks. The
 # messages are those of dnf 4.14 (reproduced with a signed repository).
+# One such repository is named and left out; the updates of the others,
+# critical ones included, are still reported.
 dnf_cache updates
-out=$(dnf_run updates FAKEDNF_KEYREPO=TurboVNC)
-expect "$out" '^status\+30 testhost\.dnf yellow .* - dnf: update status unknown$' \
-    "signed metadata without the key: yellow, status unknown"
-expect "$out" '^&yellow "dnf -C --assumeno check-update" failed \(exit code 1\)' \
-    "the failed command is shown with its options"
-expect "$out" '^DNF could not verify repository metadata for TurboVNC\.$' "the repository is named"
-expect "$out" '^Check the repository signing key against the publisher' "the hint preserves signature verification"
-expect "$(grep -c 'check-update$' "$FAKEDNF_LOG")" '^1$' "a known key error is not retried"
+for dnf_skip in no yes; do    # skip_if_unavailable
+    out=$(dnf_run updates FAKEDNF_KEYREPO=epel FAKEDNF_KEYSKIP="$dnf_skip")
+    expect "$out" '^status\+30 testhost\.dnf red .* - dnf: 12 security update.* \(partial results\), reboot pending, 1 repository problem\(s\)$' \
+        "an unverifiable repository does not hide the others (skip_if_unavailable=$dnf_skip)"
+    expect "$out" '^&yellow Repository epel: dnf cannot load its cached metadata - its updates are unknown$' \
+        "... it is named"
+    expect_not "$out" '^(updates|security|cves) : ' "... and no partial counts go to the graphs"
+done
+expect "$out" '^    DNF_NO_REPO_GPGCHECK="epel"$' "the setting that helps is spelled out"
+expect "$out" '^&yellow epel \(Extra Packages.*\): metadata 0\.0 hour\(s\) old - cannot be loaded$' \
+    "the repository list agrees with it"
+expect "$out" '^&green baseos ' "the other repositories stay green"
+expect "$(grep -c 'check-update$' "$FAKEDNF_LOG")" '^2$' "a key error is not retried, only the query without that repository"
+expect "$(cat "$FAKEDNF_LOG")" '^-C --assumeno --disablerepo=epel --setopt=\*\.skip_if_unavailable=0 -q updateinfo list --updates --security$' \
+    "the advisory queries leave it out as well"
 expect_not "$(dnf_ncv "$out")" '^(STRAY|UNKNOWN) ' "that report is hidden from the NCV parser too"
-# A repository load can fail after a successful check-update. All of
-# the advisory queries must also report unavailable repositories.
+out=$(dnf_run updates FAKEDNF_KEYREPO="epel site" DNF_NO_REPO_GPGCHECK=extras)
+expect "$out" ' 2 repository problem\(s\)$' "several unverifiable repositories are found one by one"
+expect "$out" '^    DNF_NO_REPO_GPGCHECK="extras epel site"$' \
+    "one line to copy: the repositories already listed and all new ones"
+
+# DNF_NO_REPO_GPGCHECK: the cached metadata is read without the check.
+out=$(dnf_run updates FAKEDNF_KEYREPO="epel site" DNF_NO_REPO_GPGCHECK="epel site")
+expect "$out" '^status\+30 testhost\.dnf red .* - dnf: 12 security update\(s\) \(1 critical, 11 important notice\(s\)\), 8 other update\(s\), reboot pending$' \
+    "DNF_NO_REPO_GPGCHECK: complete results, no repository problem"
+expect "$out" '^updates : 20$' "... and the counts for the graphs"
+calls=$(cat "$FAKEDNF_LOG")
+expect "$calls" '^-C --assumeno --setopt=epel\.repo_gpgcheck=0 --setopt=site\.repo_gpgcheck=0 --setopt=\*\.skip_if_unavailable=0 -q check-update$' \
+    "one --setopt per repository is built from it"
+expect "$(printf '%s\n' "$calls" | grep -c -e '--setopt=epel\.repo_gpgcheck=0')" '^4$' \
+    "all four queries that load repositories get the options"
+expect "$out" '^Read without checking the metadata signature again \(DNF_NO_REPO_GPGCHECK\): epel site$' \
+    "the status names those repositories"
+out=$(dnf_run updates)
+expect_not "$(cat "$FAKEDNF_LOG")" 'gpgcheck' "without the setting no signature check is switched off"
+# A pattern is matched by dnf, never expanded by the shell.
+mkdir -p "$TMP/dnf-glob"
+: > "$TMP/dnf-glob/--setopt=epxx.repo_gpgcheck=0"
+: > "$TMP/dnf-glob/epxx"
+out=$(cd "$TMP/dnf-glob" && dnf_run updates FAKEDNF_KEYREPO=epel DNF_NO_REPO_GPGCHECK='ep*')
+expect_not "$out" 'repository problem' "a pattern matches the repository"
+expect "$(cat "$FAKEDNF_LOG")" '^-C --assumeno --setopt=ep\*\.repo_gpgcheck=0 --setopt=\*\.skip_if_unavailable=0 -q check-update$' \
+    "the pattern reaches dnf unchanged"
+rm -rf "$TMP/dnf-glob"
+out=$(dnf_run updates DNF_NO_REPO_GPGCHECK='epel.repo_gpgcheck=0 extras')
+expect "$out" '^&yellow dnf\.cfg: ignored "epel\.repo_gpgcheck=0" in DNF_NO_REPO_GPGCHECK' \
+    "an entry that is no repository id is reported"
+expect "$(cat "$FAKEDNF_LOG")" ' --setopt=extras\.repo_gpgcheck=0 .*check-update$' "the other entries still count"
+
+# A repository can fail only in an advisory query. Then all four are
+# repeated without it: its security updates must not be listed as
+# ordinary ones.
 for dnf_query in check summary list cve; do
     out=$(dnf_run updates FAKEDNF_KEYREPO=epel FAKEDNF_KEYSKIP=yes FAKEDNF_KEY_QUERY="$dnf_query")
-    expect "$out" '^status\+30 testhost\.dnf yellow .* - dnf: update status unknown$' \
-        "unverifiable repository in $dnf_query cannot be silently skipped"
+    expect "$out" '^status\+30 testhost\.dnf red .*partial results.*1 repository problem\(s\)$' \
+        "an unverifiable repository in $dnf_query is reported"
+    expect "$(grep -c -e '--disablerepo=epel .*check-update$' "$FAKEDNF_LOG")" '^1$' \
+        "... and left out of check-update as well"
     expect_not "$out" '^(updates|security|cves) : ' "no complete counts after failure of $dnf_query"
 done
 out=$(dnf_run updates FAKEDNF_BAD_SIGNATURE=epel)
-expect "$out" '^status\+30 testhost\.dnf yellow .* - dnf: update status unknown$' \
+expect "$out" '^status\+30 testhost\.dnf red .*partial results.*1 repository problem\(s\)$' \
     "a bad signature without a key import is also reported"
-expect "$out" "Failed to download metadata for repo 'epel': .*Bad GPG signature" \
-    "the signature error is visible in the report"
+expect "$out" '^&yellow Repository epel: dnf cannot load' "... with the repository"
+# The only usable repository: there is nothing left to ask.
+dnf_cache clean
+rm -rf "$FAKEDNF_CACHE/baseos-0123456789abcdef"
+out=$(dnf_run clean FAKEDNF_KEYREPO=appstream)
+expect "$out" '^status\+30 testhost\.dnf yellow .* - dnf: update status unknown$' \
+    "without any usable repository the status is unknown"
+expect "$out" '^&yellow "dnf check-update" failed \(exit code 1\)' "the failed query is named"
+expect "$out" '^    Command: dnf -C --assumeno --disablerepo=baseos --setopt=\*\.skip_if_unavailable=0 -q check-update$' \
+    "the command can be repeated by hand"
+expect "$out" '^The metadata of appstream is signed \(repo_gpgcheck=1\)' "the reason is given"
+expect "$out" '^    DNF_NO_REPO_GPGCHECK="appstream"$' "... with the setting"
+expect_not "$out" 'dnf makecache' "makecache is not suggested, it would not help"
 dnf_cache clean
 
 # --- refresh by root during the check ----------------------------------
@@ -2286,7 +2342,8 @@ out=$(dnf_run clean FAKEDNF_RACE="$TMP/dnf-race" DNF_RETRY_DELAY=1)
 expect "$out" '^status\+30 testhost\.dnf green ' "a cache that is back a moment later is no failure"
 : > "$TMP/dnf-race"
 out=$(dnf_run clean FAKEDNF_RACE="$TMP/dnf-race" DNF_RETRY_DELAY=0)
-expect "$out" "^    Error: Cache-only enabled but no cache for 'appstream'$" "DNF_RETRY_DELAY=0 reports it at once"
+expect "$out" '^&yellow Repository appstream: dnf cannot load its cached metadata' "DNF_RETRY_DELAY=0 reports it at once"
+expect "$out" "^    Error: Cache-only enabled but no cache for 'appstream'$" "... with dnf's message"
 rm -f "$TMP/dnf-race"
 rm -rf "$FAKEDNF_CACHE/baseos-0123456789abcdef"
 : > "$TMP/dnf-race"
@@ -2459,7 +2516,7 @@ expect_not "$(grep -v '^-C --version$' "$FAKEDNF_LOG")" '.' "dnf5 is not queried
 
 printf '%s\n' 124 > "$TMP/dnf-output/version.rc"
 out=$(dnf_run "$TMP/dnf-output")
-expect "$out" '^&yellow "dnf -C --version" did not finish within 120 second' \
+expect "$out" '^&yellow "dnf --version" did not finish within 120 second' \
     "the dnf version probe is also subject to the timeout"
 expect_not "$out" '^(updates|repos) : ' "a failed version probe sends no counts"
 expect "$out" '^runtime : [0-9]+$' "... only its run time"
@@ -2532,6 +2589,19 @@ sed '1s/^dnf-reuse 3$/dnf-reuse 2/' "$TMP/dnf-reuse.dnf" > "$TMP/dnf-reuse.old"
 mv "$TMP/dnf-reuse.old" "$TMP/dnf-reuse.dnf"
 dnf_reuse_run > /dev/null
 dnf_expect_asked yes "reuse: answers from before strict repository checks are discarded"
+dnf_reuse_run DNF_NO_REPO_GPGCHECK=extras > /dev/null
+dnf_expect_asked yes "reuse: a change of DNF_NO_REPO_GPGCHECK asks dnf again"
+# A repository that has no cache at all is part of the key: asking dnf
+# in every run would not find it either.
+mv "$FAKEDNF_CACHE/crb-0123456789abcdef" "$TMP/dnf-crb"
+dnf_reuse_run > /dev/null
+dnf_expect_asked yes "reuse: a cache that disappeared asks dnf again"
+out=$(dnf_reuse_run)
+dnf_expect_asked no "reuse: ... but not in every run"
+expect "$out" 'partial results.*1 repository problem' "reuse: ... and the result stays partial"
+mv "$TMP/dnf-crb" "$FAKEDNF_CACHE/crb-0123456789abcdef"
+dnf_reuse_run > /dev/null
+dnf_expect_asked yes "reuse: the cache is back, dnf is asked again"
 rm -f "$TMP"/dnf-reuse.*
 dnf_reuse_run FAKEDNF_KEYREPO=epel FAKEDNF_KEYSKIP=yes FAKEDNF_KEY_QUERY=list > /dev/null
 dnf_reuse_run FAKEDNF_KEYREPO=epel FAKEDNF_KEYSKIP=yes FAKEDNF_KEY_QUERY=list > /dev/null
