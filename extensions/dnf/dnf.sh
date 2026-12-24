@@ -4,8 +4,8 @@
 #
 # Reports whether a dnf-managed host (Rocky Linux, RHEL, AlmaLinux,
 # ...) has package updates pending - the dnf counterpart of the "apt"
-# check from Debian's hobbit-plugins, and built the same way: it only
-# READS what the system already knows and never downloads anything.
+# check from Debian's hobbit-plugins. It reads the system's package
+# metadata cache instead of refreshing it.
 #
 #   * no enabled package repository                        -> yellow
 #   * repository metadata missing or older than DNF_MAXAGE -> yellow
@@ -49,18 +49,13 @@
 # all repository metadata into /var/tmp/dnf-<user>-*, on every host
 # and again whenever it expires. With -C an unprivileged user reads
 # the system cache in /var/cache/dnf instead (dnf(8), "--cacheonly"),
-# which root keeps current - on EL through dnf-makecache.timer. This
-# extension therefore needs no network access and no root rights, and
-# step 4 is what notices when nobody refreshes that cache any more.
+# which root keeps current - on EL through dnf-makecache.timer.
+# Step 4 notices when nobody refreshes that cache any more.
 #
-# Why "--assumeno" and DNF_NO_REPO_GPGCHECK: with repo_gpgcheck=1 dnf
-# verifies the signature of the cached metadata again. If this user has
-# no access to the key root imported, dnf downloads the key from its
-# gpgkey URL - in spite of -C - and asks whether to import it.
-# --assumeno answers that, but the repository is still unusable, and a
-# key server that does not answer still blocks dnf. Only
-# --setopt=REPO.repo_gpgcheck=0 avoids both; root's dnf has checked the
-# signature when it filled the cache.
+# Dnf may still try to retrieve a repository signing key in cache-only
+# mode. Decline all prompts and keep the configured signature checks.
+# A repository that dnf cannot load must not silently disappear from
+# the package or advisory counts.
 #
 # Why the mtime in step 4: libdnf takes the age of a repository from
 # the mtime of its cached primary metadata and touches that file - and
@@ -76,7 +71,7 @@
 # $XYMONHOME/etc/my-xymon-extensions/dnf.cfg (see the shipped dnf.cfg;
 # the config file wins over the environment).
 
-# Version: 1.3.0 (2026-12-23)
+# Version: 1.3.1 (2026-12-24)
 
 set -u
 
@@ -104,7 +99,6 @@ DNF_CACHEDIR="${DNF_CACHEDIR:-/var/cache/dnf}"  # dnf's system cache
 DNF_MAXAGE="${DNF_MAXAGE:-72}"                  # hours; 0 = no age check
 DNF_TIMEOUT="${DNF_TIMEOUT:-120}"               # seconds per dnf call
 DNF_LIFETIME="${DNF_LIFETIME:-30}"              # status validity, minutes
-DNF_NO_REPO_GPGCHECK="${DNF_NO_REPO_GPGCHECK:-}"  # repo ids: repo_gpgcheck=0
 DNF_RETRY_DELAY="${DNF_RETRY_DELAY:-5}"         # seconds; 0 = no second try
 DNF_UPDATES_COLOR="${DNF_UPDATES_COLOR:-yellow}"  # non-security updates
 DNF_SEC_CRITICAL_COLOR="${DNF_SEC_CRITICAL_COLOR:-red}"
@@ -311,7 +305,6 @@ M_AGEMAX=""
 M_MAXAGE=""
 M_REUSED=""
 INSTALLTIME=""      # epoch of the newest package installation
-NNOCACHE=0          # repositories whose updates are unknown
 
 # The text of the status is for people only and sits between the
 # ncv_skip markers: xymond_rrd's NCV parser treats both ":" and "=" as
@@ -333,10 +326,6 @@ short_report() {
     exit "$?"
 }
 
-# The options of every dnf call; step 2 adds the ones for queries that
-# load repositories.
-DNF_OPTS="-C"
-
 # call_dnf <name> <dnf arguments...> -- run one cache-only dnf command;
 # stdout goes to $WORKDIR/<name>.out, stderr to $WORKDIR/<name>.err.
 # Returns dnf's exit code (124: timeout(1) killed it). No question is
@@ -344,10 +333,18 @@ DNF_OPTS="-C"
 call_dnf() {
     cd_name=${1}
     shift
-    set -f    # a repository pattern is for dnf, not for the shell
-    # shellcheck disable=SC2086  # the options contain no blanks
-    set -- ${DNF_OPTS} "$@"
-    set +f
+    case "${cd_name}" in
+        check|summary|list|cve)
+            # Only omit repositories already shown as missing in the
+            # status. Treat any other failure to load metadata as an error.
+            set -- '--setopt=*.skip_if_unavailable=0' "$@"
+            while IFS= read -r cd_repo; do
+                set -- "--disablerepo=${cd_repo}" "$@"
+            done < "${WORKDIR}/missing"
+            ;;
+    esac
+    [ "${cd_name}" = version ] || set -- --assumeno "$@"
+    set -- -C "$@"
     if [ "${DNF_TIMEOUT}" -gt 0 ] && command -v timeout >/dev/null 2>&1; then
         timeout "${DNF_TIMEOUT}" "${DNF_BIN}" "$@" < /dev/null \
             > "${WORKDIR}/${cd_name}.out" 2> "${WORKDIR}/${cd_name}.err"
@@ -357,25 +354,34 @@ call_dnf() {
     fi
 }
 
-# key_asked <name> -> true if dnf wanted to import the key of a
-# repository during that command, i.e. could not verify its metadata
-key_asked() {
-    grep -q '^Importing GPG key ' "${WORKDIR}/${1}.err" 2>/dev/null
+# key_problem <name> -> true if dnf tried to import a key or reported a
+# signature verification error.
+key_problem() {
+    grep -Eiq '^[[:space:]]*Importing GPG key |GPG signature verification (error|failed)' \
+        "${WORKDIR}/${1}.err" 2>/dev/null
+}
+
+# no_cache_repo <name> -> repository named in dnf's cache-only error
+no_cache_repo() {
+    sed -n "s/.*Cache-only enabled but no cache for '\([^']*\)'.*/\1/p" \
+        "${WORKDIR}/${1}.err" | head -n 1
 }
 
 # run_dnf <name> <dnf arguments...> -- call_dnf, repeated once if dnf
-# finds no cache although step 4 has just seen it for every repository:
+# finds no cache for a repository whose files step 4 had just seen:
 # a refresh by root deletes the old metadata before it moves the new
 # files into place (libdnf, Repo::Impl::fetch()).
 run_dnf() {
     call_dnf "$@"
     rd_rc=$?
     case "${rd_rc}" in 0|100|124) return "${rd_rc}" ;; esac
-    if [ "${DNF_RETRY_DELAY}" -gt 0 ] && [ "${NNOCACHE}" -eq 0 ] && ! key_asked "${1}" &&
-       grep -q 'Cache-only enabled but no cache for ' "${WORKDIR}/${1}.err"; then
-        sleep "${DNF_RETRY_DELAY}"
-        call_dnf "$@"
-        rd_rc=$?
+    if [ "${DNF_RETRY_DELAY}" -gt 0 ] && [ -f "${WORKDIR}/present" ] && ! key_problem "${1}"; then
+        rd_repo=$(no_cache_repo "${1}")
+        if [ -n "${rd_repo}" ] && grep -Fxq -e "${rd_repo}" "${WORKDIR}/present" &&
+           sleep "${DNF_RETRY_DELAY}"; then
+            call_dnf "$@"
+            rd_rc=$?
+        fi
     fi
     return "${rd_rc}"
 }
@@ -399,16 +405,6 @@ query_install_time() {
         END { if (max > 0) printf "%.0f\n", max }' "${WORKDIR}/rpm.out")
 }
 
-# key_hint [repository] -- what to do about a key dnf asked for
-key_hint() {
-    printf '\nThe metadata of repository %s is signed (repo_gpgcheck=1), and this user has\n' "${1:-(see above)}"
-    printf 'no access to the key, so dnf downloads it and asks whether to import it. To let\n'
-    printf 'this test read the cached metadata without that check, add to dnf.cfg:\n'
-    printf '    DNF_NO_REPO_GPGCHECK="%s"\n' "${NOGPG_IDS:+${NOGPG_IDS} }${1:-REPOSITORY}"
-    printf '(several repositories: separated by blanks). It changes nothing for root, whose\n'
-    printf 'dnf has verified the signature when it filled the cache.\n'
-}
-
 # fail_report <name> <exit-code> <command> [reason] -- dnf output is unusable, so
 # what is pending is unknown: yellow, with dnf's own error message and
 # whatever is already known about the repositories.
@@ -416,7 +412,8 @@ fail_report() {
     SUMMARY="update status unknown"
     {
         printf '<!-- ncv_skipstart -->\n'
-        fr_cmd="dnf ${DNF_OPTS} ${3}"
+        if [ "${1}" = version ]; then fr_cmd="dnf -C ${3}"
+        else fr_cmd="dnf -C --assumeno ${3}"; fi
         if [ -n "${4:-}" ]; then
             printf '&yellow "%s": %s - update status unknown. Last lines:\n' "${fr_cmd}" "${4}"
         elif [ "${2}" -eq 124 ]; then
@@ -429,17 +426,16 @@ fail_report() {
         cat "${WORKDIR}/${1}.err" "${WORKDIR}/${1}.out" 2>/dev/null \
             | grep -v '^[[:space:]]*$' | tail -n 5 | sed 's/^/    /'
         cat "${PROBLEMS}"
-        [ ! -s "${WORKDIR}/cfgproblems" ] || cat "${WORKDIR}/cfgproblems"
-        if key_asked "${1}"; then
-            fr_repo=$(sed -n "s/.*no cache for '\([^']*\)'.*/\1/p" "${WORKDIR}/${1}.err" | head -n 1)
-            key_hint "${fr_repo}"
+        if key_problem "${1}"; then
+            fr_repo=$(no_cache_repo "${1}")
+            printf '\nDNF could not verify repository metadata%s.\n' "${fr_repo:+ for ${fr_repo}}"
+            printf 'Check the repository signing key against the publisher and verify that DNF\n'
+            printf 'can access the trusted metadata keyring as the Xymon user.\n'
         else
-            printf '\nThis test reads dnf'"'"'s system cache in %s and never downloads\n' "${DNF_CACHEDIR}"
-            printf 'metadata itself. If the cache of a repository is missing, run\n'
+            printf '\nThis test reads dnf'"'"'s system cache in %s. If a repository cache is missing, run\n' "${DNF_CACHEDIR}"
             printf '"dnf makecache" as root and check that dnf-makecache.timer is enabled.\n'
             if [ "${2}" -eq 124 ]; then
-                printf 'For a repository with repo_gpgcheck=1 dnf may be waiting for the download of\n'
-                printf 'its key: list it in DNF_NO_REPO_GPGCHECK in dnf.cfg.\n'
+                printf 'DNF may also be waiting to retrieve a repository signing key in cache-only mode.\n'
             fi
         fi
         if [ -s "${REPOTXT}" ]; then
@@ -475,25 +471,6 @@ case "${DNF_VERSION}" in
             "This test supports dnf 4 (EL8, EL9, EL10); found: ${DNF_VERSION}. dnf5 is not supported yet."
         ;;
 esac
-
-# --assumeno and the repositories without signature check, from here on
-# for every call. An unknown repository is no error (one dnf.cfg can
-# serve hosts with different repositories); dnf ignores it.
-DNF_OPTS="-C --assumeno"
-NOGPG_IDS=""
-set -f
-for o_repo in ${DNF_NO_REPO_GPGCHECK}; do
-    case "${o_repo}" in
-        *[!A-Za-z0-9_.:*?-]*)
-            raise yellow
-            printf '&yellow dnf.cfg: ignored "%s" in DNF_NO_REPO_GPGCHECK - expected repository ids separated by blanks\n' \
-                "${o_repo}" >> "${WORKDIR}/cfgproblems" ;;
-        *)
-            DNF_OPTS="${DNF_OPTS} --setopt=${o_repo}.repo_gpgcheck=0"
-            NOGPG_IDS="${NOGPG_IDS:+${NOGPG_IDS} }${o_repo}" ;;
-    esac
-done
-set +f
 
 OSNAME=""
 if [ -r "${DNF_OSRELEASE}" ]; then
@@ -546,6 +523,8 @@ if [ "${DNF_REUSE}" -gt 0 ]; then
     fi
 fi
 : > "${WORKDIR}/fingerprint"
+: > "${WORKDIR}/missing"
+: > "${WORKDIR}/present"
 while IFS='|' read -r r_id r_name; do
     [ -n "${r_id}" ] || continue
     r_newest=""
@@ -555,9 +534,13 @@ while IFS='|' read -r r_id r_name; do
         case "${r_suffix}" in ''|*[!0-9a-f]*) continue ;; esac
         [ "${#r_suffix}" -eq 16 ] || continue
         # The small repository index also covers updateinfo: an advisory
-        # can change without replacing the primary package list.
-        if [ "${DNF_REUSE}" -gt 0 ] && [ -f "${r_dir}/repodata/repomd.xml" ]; then
-            cksum "${r_dir}/repodata/repomd.xml" >> "${WORKDIR}/fingerprint" || DNF_REUSE=0
+        # can change without replacing the primary package list. Requery
+        # if the index's detached signature changes or disappears, too.
+        if [ "${DNF_REUSE}" -gt 0 ]; then
+            for r_index in "${r_dir}/repodata/repomd.xml" "${r_dir}/repodata/repomd.xml.asc"; do
+                [ -f "${r_index}" ] || continue
+                cksum "${r_index}" >> "${WORKDIR}/fingerprint" || DNF_REUSE=0
+            done
         fi
         for r_file in "${r_dir}"/repodata/*primary.xml*; do
             [ -f "${r_file}" ] || continue
@@ -572,11 +555,18 @@ while IFS='|' read -r r_id r_name; do
 
     if [ -z "${r_newest}" ]; then
         NNOCACHE=$((NNOCACHE + 1))
+        # DNF repository IDs cannot contain commas or glob characters.
+        # Do not translate unrecognized output into a repository selector.
+        case "${r_id}" in
+            *[!A-Za-z0-9_.:-]*) ;;
+            *) printf '%s\n' "${r_id}" >> "${WORKDIR}/missing" ;;
+        esac
         printf '&yellow %s (%s): no cached metadata\n' "${r_id}" "${r_name}" >> "${REPOTXT}"
         printf '&yellow Repository %s: no cached metadata in %s - its updates are unknown\n' \
             "${r_id}" "${DNF_CACHEDIR}" >> "${PROBLEMS}"
         continue
     fi
+    printf '%s\n' "${r_id}" >> "${WORKDIR}/present"
 
     # A file from the future (clock stepped back) is as fresh as it gets.
     r_age=$((NOW - r_newest))
@@ -614,7 +604,8 @@ M_REPOPROBLEMS=${NREPOPROBLEMS}
 # check). So the answers - not the report, which is built anew every
 # time - are kept in one file and reused while all of this holds:
 #   - the key matches: dnf version, enabled repositories, the mtime of
-#     each primary metadata file (step 4), repomd.xml, the boot id, and the
+#     each primary metadata file (step 4), repomd.xml and its signature,
+#     the boot id, and the
 #     dnf binary and cache directory used;
 #   - nothing below DNF_REUSE_WATCH (dnf configuration, repo files, rpm
 #     database) is newer than the file - a new or deleted file changes
@@ -630,7 +621,7 @@ REUSED=no
 REUSE_AGE=0
 if [ "${DNF_REUSE}" -gt 0 ]; then
     REUSEKEY=$({
-        printf '%s\n' "${DNF_VERSION}" "${DNF_BIN}" "${DNF_OPTS}" "${DNF_CACHEDIR}" "${DNF_REUSE_WATCH}" "${reuse_boot}" \
+        printf '%s\n' "${DNF_VERSION}" "${DNF_BIN}" "${DNF_CACHEDIR}" "${DNF_REUSE_WATCH}" "${reuse_boot}" \
             "${DNF_INSTALL_AGE}" "${DNF_RPM_BIN}"
         cat "${WORKDIR}/repos" "${WORKDIR}/fingerprint"
     } | cksum)
@@ -638,7 +629,7 @@ fi
 
 # reuse_load -> true if the answers of a recent run were restored
 reuse_load() {
-    [ "${DNF_REUSE}" -gt 0 ] && [ -f "${REUSEFILE}" ] || return 1
+    [ "${DNF_REUSE}" -gt 0 ] && [ "${NNOCACHE}" -eq 0 ] && [ -f "${REUSEFILE}" ] || return 1
     rl_mtime=$(date -r "${REUSEFILE}" +%s 2>/dev/null) || return 1
     case "${rl_mtime}" in ''|*[!0-9]*) return 1 ;; esac
     REUSE_AGE=$((NOW - rl_mtime))
@@ -655,7 +646,7 @@ reuse_load() {
     done
     mkdir "${WORKDIR}/reuse" || return 1
     awk -v key="${REUSEKEY}" -v dir="${WORKDIR}/reuse" '
-        NR == 1 { if ($0 != "dnf-reuse 2") { bad = 1; exit } next }
+        NR == 1 { if ($0 != "dnf-reuse 3") { bad = 1; exit } next }
         NR == 2 { if ($0 != "key " key) { bad = 1; exit } next }
         NR == 3 {
             if ($1 != "install" || NF != 2 || $2 !~ /^([0-9]+|-)$/) { bad = 1; exit }
@@ -688,7 +679,7 @@ reuse_load() {
 
 # reuse_save -- keep the answers of this run for the next ones
 reuse_save() {
-    [ "${DNF_REUSE}" -gt 0 ] || return 0
+    [ "${DNF_REUSE}" -gt 0 ] && [ "${NNOCACHE}" -eq 0 ] || return 0
     # WORKDIR is private and on the same filesystem as REUSEFILE.
     rs_tmp="${WORKDIR}/answers"
     write_answers > "${rs_tmp}" && chmod 600 "${rs_tmp}" &&
@@ -697,7 +688,7 @@ reuse_save() {
 }
 
 write_answers() {
-    printf 'dnf-reuse 2\nkey %s\ninstall %s\n' "${REUSEKEY}" "${INSTALLTIME:--}" || return 1
+    printf 'dnf-reuse 3\nkey %s\ninstall %s\n' "${REUSEKEY}" "${INSTALLTIME:--}" || return 1
     for rs_name in check summary list cve; do
         rs_rc=0
         [ "${rs_name}" = check ] && rs_rc=${CHECK_RC}
@@ -710,10 +701,8 @@ write_answers() {
 
 # --- 5. pending updates ------------------------------------------------
 # Exit code 100: updates available, 0: none, anything else: error
-# (dnf(8), "check-update"). A repository without cache makes dnf fail
-# here - unless it is marked skip_if_unavailable, in which case dnf
-# carries on without it and, with -q, without a word. Step 4 has
-# already reported such a repository by name.
+# (dnf(8), "check-update"). Step 4 has already reported any repositories
+# without a cache, so query the remaining ones for confirmed updates.
 if reuse_load; then
     REUSED=yes
     M_REUSED=1
@@ -731,21 +720,6 @@ else
         0|100) ;;
         *) fail_report check "${CHECK_RC}" "check-update" ;;
     esac
-    # With skip_if_unavailable=1 dnf leaves out a repository whose
-    # metadata it cannot verify and, with -q, does not say so: its
-    # updates would be missing without a trace.
-    if key_asked check; then
-        raise yellow
-        NNOCACHE=$((NNOCACHE + 1))
-        NREPOPROBLEMS=$((NREPOPROBLEMS + 1))
-        M_REPOPROBLEMS=${NREPOPROBLEMS}
-        DNF_REUSE=0
-        {
-            printf '&yellow dnf left out a repository: no access to the key of its signed metadata (repo_gpgcheck=1)\n'
-            sed -n 's/^ From *: */    key: /p' "${WORKDIR}/check.err" | sort -u
-            printf '    list its id in DNF_NO_REPO_GPGCHECK in dnf.cfg to read the cached metadata without that check\n'
-        } >> "${PROBLEMS}"
-    fi
 fi
 
 # dnf prints these two lines itself when the running kernel is older
@@ -1099,10 +1073,8 @@ fi
 
     printf '\nRepositories (%s enabled). Metadata is read from the system cache %s,\n' \
         "${NREPOS}" "${DNF_CACHEDIR}"
-    printf 'which root keeps current (dnf-makecache.timer); this test downloads nothing.\n'
+    printf 'which root keeps current (dnf-makecache.timer).\n'
     cat "${REPOTXT}"
-    [ -z "${NOGPG_IDS}" ] ||
-        printf 'Read without checking the metadata signature again (DNF_NO_REPO_GPGCHECK): %s\n' "${NOGPG_IDS}"
 
     if [ "${REUSED}" = yes ]; then
         printf '\nPackage and advisory lists: dnf'"'"'s answers from %s minute(s) ago, reused -\n' \
