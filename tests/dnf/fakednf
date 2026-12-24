@@ -17,10 +17,20 @@
 #   FAKEDNF_LOG      append each command line to this file (lets the
 #                    tests assert which commands were run)
 #   FAKEDNF_VERSION  first line of "dnf --version" (default 4.20.0)
+#   FAKEDNF_KEYREPO  repositories (blanks between them) whose trusted
+#                    metadata key is unavailable: the first one that is
+#                    neither disabled nor read with repo_gpgcheck=0 fails
+#   FAKEDNF_KEYSKIP  yes: that repository has skip_if_unavailable=1, dnf
+#                    would omit it unless the query explicitly requires it
+#   FAKEDNF_KEY_QUERY only simulate that error for this command
+#   FAKEDNF_BAD_SIGNATURE repository with invalid metadata signature,
+#                    reported even when there was no key import prompt
+#   FAKEDNF_RACE     a file; the first query that finds it deletes it and
+#                    fails as if root refreshed the cache at that moment
 #
-# Every command must be called with -C: the extension
-# promises never to download anything, and a call without -C would do
-# exactly that on a real host. Such a call fails loudly here.
+# Require cache-only, noninteractive queries. The only signature check that
+# may be switched off is repo_gpgcheck of single repositories; a pattern
+# for all of them, or --nogpgcheck, is refused.
 set -u
 
 if [ -n "${FAKEDNF_LOG:-}" ]; then
@@ -32,6 +42,41 @@ if [ "${1:-}" != "-C" ]; then
     exit 98
 fi
 shift
+assumeno=no
+strict=no
+unusable=" ${FAKEDNF_KEYREPO:-} ${FAKEDNF_BAD_SIGNATURE:-} "
+# drop PATTERN - the repositories dnf (fnmatch) matches are no problem
+drop() {
+    left=" "
+    for repo in $unusable; do
+        # shellcheck disable=SC2254  # a pattern on purpose
+        case "$repo" in $1) ;; *) left="$left$repo " ;; esac
+    done
+    unusable=$left
+}
+drop ''    # one blank between the names
+while :; do
+    case "${1:-}" in
+        --assumeno) assumeno=yes ;;
+        '--setopt=*.skip_if_unavailable=0') strict=yes ;;
+        --setopt=[!*]*.repo_gpgcheck=0) pattern=${1#--setopt=}; drop "${pattern%.repo_gpgcheck=0}" ;;
+        --disablerepo=*) drop "${1#--disablerepo=}" ;;
+        --setopt=*|--nogpgcheck)
+            echo "fakednf: unexpected configuration override: $1" >&2
+            exit 98 ;;
+        *) break ;;
+    esac
+    shift
+done
+if [ "$*" != "--version" ]; then
+    if [ "$assumeno" = no ]; then
+        echo "fakednf: called without --assumeno (could ask a question): $*" >&2
+        exit 98
+    elif [ -n "$(cat)" ]; then
+        echo "fakednf: stdin is open: $*" >&2
+        exit 98
+    fi
+fi
 [ "${1:-}" = "-q" ] && shift
 data="${FAKEDNF_DATA:?FAKEDNF_DATA must be exported by the test runner}"
 
@@ -49,6 +94,34 @@ case "$*" in
         echo "fakednf: unexpected invocation: $*" >&2
         exit 99
         ;;
+esac
+
+case "$name" in version|repolist) ;; *)
+    if [ -n "${FAKEDNF_RACE:-}" ] && [ -f "$FAKEDNF_RACE" ]; then
+        rm -f "$FAKEDNF_RACE"
+        echo "Error: Cache-only enabled but no cache for 'appstream'" >&2
+        exit 1
+    fi
+    first=${unusable# }
+    first=${first%% *}
+    if [ -n "$first" ] && [ "$first" = "${FAKEDNF_BAD_SIGNATURE:-}" ] && [ "$strict" = yes ]; then
+        printf "Error: Failed to download metadata for repo '%s': repomd.xml GPG signature verification error: Bad GPG signature\n" \
+            "${FAKEDNF_BAD_SIGNATURE}" >&2
+        exit 1
+    fi
+    if [ -n "$first" ] && [ "$first" != "${FAKEDNF_BAD_SIGNATURE:-}" ] &&
+       [ "${FAKEDNF_KEY_QUERY:-$name}" = "$name" ]; then
+        cat >&2 <<EOF
+Importing GPG key 0x72FEB9CE:
+ Userid     : "Example Project (Signing key) <key@example.org>"
+ Fingerprint: ECF0 1671 D05E 2A10 5FF8 4DC4 6BBE FA19 72FE B9CE
+ From       : https://repo.example.org/KEY
+EOF
+        if [ "${FAKEDNF_KEYSKIP:-no}" != yes ] || [ "$strict" = yes ]; then
+            echo "Error: Cache-only enabled but no cache for '$first'" >&2
+            exit 1
+        fi
+    fi ;;
 esac
 
 [ -f "$data/$name.err" ] && cat "$data/$name.err" >&2

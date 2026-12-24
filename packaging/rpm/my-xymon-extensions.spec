@@ -362,7 +362,7 @@ The "dnf" extension is active out of the box and adds a "dnf" column:
  pending security updates by severity (red: critical and important),
  other updates, repositories without current metadata and a pending
  kernel reboot. It calls dnf with -C only, i.e. it reads the system
- cache in /var/cache/dnf and downloads nothing; root keeps that cache
+ cache in /var/cache/dnf; root keeps that cache
  current, normally through dnf-makecache.timer:
    systemctl is-enabled dnf-makecache.timer
  Colors and the age limit (DNF_MAXAGE, 72 hours) are set in
@@ -518,6 +518,22 @@ done
 exit 0
 
 %changelog
+* Wed Dec 23 2026 roemer2201 <r.oliver@web.de> - 0.44.0-1
+- dnf: every query runs with --assumeno and without stdin. Without
+  access to the key of signed metadata (repo_gpgcheck=1) dnf downloads
+  the key and asks whether to import it, which could block the test.
+- dnf: new setting DNF_NO_REPO_GPGCHECK, a list of repositories whose
+  cached metadata is read with --setopt=REPO.repo_gpgcheck=0, which
+  avoids the download and the question. Empty by default; no other
+  signature check is changed.
+- dnf: a repository that cannot be loaded is named and left out, also
+  with skip_if_unavailable=1. Confirmed updates of the other
+  repositories are still reported (critical ones red), without partial
+  counts in the graphs; so far one such repository made the whole
+  status unknown.
+- dnf: a query that finds no cache because root refreshes it at that
+  moment is repeated once (DNF_RETRY_DELAY, 5 seconds).
+
 * Tue Dec 22 2026 roemer2201 <r.oliver@web.de> - 0.43.0-1
 - smart: the status text is closed to the server's NCV parser, which
   made RRD files such as smart,crc.rrd of it, with the values of all
